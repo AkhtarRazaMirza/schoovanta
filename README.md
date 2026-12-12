@@ -33,9 +33,9 @@ The initial release does not include a parent portal, guardian self-service, par
 
 Implementation will follow the product requirements and the build-first execution roadmap. Technology and architecture decisions will be recorded after repository/environment review and documented technical evaluation. Security, tenant-isolation, data-integrity and recovery tests are release requirements.
 
-## Repository structure
+## Planned documentation structure
 
-Documentation is maintained in `docs/`:
+Project documentation will be added under `docs/` as decisions are made:
 
 - `docs/product/` — scope, assumptions and decisions
 - `docs/architecture/` — architecture decisions
