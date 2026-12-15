@@ -158,3 +158,11 @@ vite.config.ts.timestamp-*
 
 # Project documentation is maintained separately from application source.
 /docs/
+
+# Schoovanta workspace outputs
+.turbo/
+.vercel/
+dist/
+coverage/
+playwright-report/
+test-results/

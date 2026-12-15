@@ -40,3 +40,17 @@ Product requirements, architecture notes, execution roadmaps and other planning 
 ## Development status
 
 No production deployment or real-school onboarding is implied by this repository. A controlled pilot requires separate school authorization, policy validation, security/privacy review and operational readiness evidence.
+
+## Local development
+
+Requirements: Node.js 24+ and pnpm 11.24.0.
+
+Copy .env.example to .env, run pnpm install, then run pnpm dev.
+The web application runs on http://localhost:3000; the API runs on http://localhost:4000.
+The API liveness endpoint is GET /api/v1/health. It confirms that the API process responds;
+it does not verify database connectivity.
+
+Useful checks: pnpm lint, pnpm typecheck, pnpm test, and pnpm build.
+
+This foundation intentionally has no database connection, migrations, authentication, or school
+workflow implementation. Continue using synthetic data only.
