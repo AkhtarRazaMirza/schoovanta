@@ -166,3 +166,6 @@ dist/
 coverage/
 playwright-report/
 test-results/
+
+# Next.js generated TypeScript references
+/apps/web/next-env.d.ts
