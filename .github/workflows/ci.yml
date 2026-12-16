@@ -14,6 +14,26 @@ jobs:
   verify:
     name: Install, lint, typecheck, test and build
     runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      CLIENT_URL: http://localhost:3000
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/schoovanta_test
+    services:
+      # Integration tests use a disposable database provided by the CI runner.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: schoovanta_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d schoovanta_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,6 +51,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
 
       - name: Lint
         run: pnpm lint
