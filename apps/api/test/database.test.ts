@@ -1,5 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
+import { PgDialect, getTableConfig } from 'drizzle-orm/pg-core';
+import { platformAuditEvents } from '../src/db/schema/platform/platform-audit-events.js';
+import { classOfferings } from '../src/db/schema/school/class-offerings.js';
+import { studentPlacements } from '../src/db/schema/people/student-placements.js';
+import { guardianRelationships } from '../src/db/schema/people/guardian-relationships.js';
 import { db, pool } from '../src/config/db.js';
 
 describe('PostgreSQL database connection', () => {
@@ -11,5 +16,278 @@ describe('PostgreSQL database connection', () => {
     const result = await db.execute(sql`select 1 as value`);
 
     expect(result.rows[0]).toMatchObject({ value: 1 });
+  });
+
+  it('allows institution-scoped platform audit events without a support grant', async () => {
+    const scopeCheck = getTableConfig(platformAuditEvents).checks.find(
+      (constraint) => constraint.name === 'platform_audit_support_grant_requires_institution_check',
+    );
+
+    expect(scopeCheck).toBeDefined();
+    if (!scopeCheck) {
+      throw new Error('Platform audit support-grant scope check is missing.');
+    }
+
+    const checkSql = new PgDialect()
+      .sqlToQuery(scopeCheck.value)
+      .sql.replaceAll(
+        String.fromCharCode(34) + 'platform_audit_events' + String.fromCharCode(34) + '.',
+        '',
+      );
+
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql.raw(`CREATE TEMP TABLE platform_audit_scope_constraint_test (
+          institution_id uuid,
+          support_access_grant_id uuid,
+          CONSTRAINT platform_audit_scope_constraint_test_check CHECK (${checkSql})
+        ) ON COMMIT DROP`),
+      );
+
+      await tx.execute(
+        sql`INSERT INTO platform_audit_scope_constraint_test (institution_id, support_access_grant_id)
+            VALUES
+              (NULL, NULL),
+              ('11111111-1111-4111-8111-111111111111', NULL),
+              ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')`,
+      );
+
+      await expect(
+        tx.execute(
+          sql`INSERT INTO platform_audit_scope_constraint_test (institution_id, support_access_grant_id)
+              VALUES (NULL, '22222222-2222-4222-8222-222222222222')`,
+        ),
+      ).rejects.toThrow();
+    });
+  });
+
+  it('rejects overlapping student placement date ranges while allowing adjacent inclusive dates', async () => {
+    const extensionResult = await db.execute(sql`
+      SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'btree_gist') AS installed
+    `);
+    const extensionWasInstalled = Boolean(extensionResult.rows[0]?.installed);
+
+    if (!extensionWasInstalled) {
+      await db.execute(sql.raw('CREATE EXTENSION "btree_gist"'));
+    }
+
+    try {
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql.raw(`
+          CREATE TEMP TABLE student_placement_overlap_test (
+            institution_id uuid NOT NULL,
+            student_id uuid NOT NULL,
+            academic_session_id uuid NOT NULL,
+            starts_on date NOT NULL,
+            ends_on date,
+            CONSTRAINT student_placement_no_overlapping_dates
+            EXCLUDE USING gist (
+              institution_id WITH =,
+              student_id WITH =,
+              daterange(starts_on, ends_on, '[]') WITH &&
+            )
+          ) ON COMMIT DROP
+        `),
+        );
+
+        const institutionId = '11111111-1111-4111-8111-111111111111';
+        const studentId = '22222222-2222-4222-8222-222222222222';
+        const sessionId = '33333333-3333-4333-8333-333333333333';
+
+        await tx.execute(sql`
+          INSERT INTO student_placement_overlap_test
+            (institution_id, student_id, academic_session_id, starts_on, ends_on)
+          VALUES
+            (${institutionId}, ${studentId}, ${sessionId}, '2026-04-01', '2026-06-30'),
+            (${institutionId}, ${studentId}, ${sessionId}, '2026-07-01', '2026-08-31')
+        `);
+
+        await tx.execute(sql.raw('SAVEPOINT overlapping_historical_placement'));
+        await expect(
+          tx.execute(sql`
+          INSERT INTO student_placement_overlap_test
+            (institution_id, student_id, academic_session_id, starts_on, ends_on)
+          VALUES (${institutionId}, ${studentId}, ${sessionId}, '2026-06-30', '2026-07-15')
+        `),
+        ).rejects.toThrow();
+        await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT overlapping_historical_placement'));
+        await tx.execute(sql.raw('RELEASE SAVEPOINT overlapping_historical_placement'));
+
+        await tx.execute(sql`
+          INSERT INTO student_placement_overlap_test
+            (institution_id, student_id, academic_session_id, starts_on, ends_on)
+          VALUES (${institutionId}, ${studentId}, ${sessionId}, '2026-09-01', NULL)
+        `);
+
+        await tx.execute(sql.raw('SAVEPOINT overlap_with_open_placement'));
+        await expect(
+          tx.execute(sql`
+          INSERT INTO student_placement_overlap_test
+            (institution_id, student_id, academic_session_id, starts_on, ends_on)
+          VALUES (${institutionId}, ${studentId}, ${sessionId}, '2026-10-01', NULL)
+        `),
+        ).rejects.toThrow();
+        await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT overlap_with_open_placement'));
+        await tx.execute(sql.raw('RELEASE SAVEPOINT overlap_with_open_placement'));
+
+        await tx.execute(sql`
+          INSERT INTO student_placement_overlap_test
+            (institution_id, student_id, academic_session_id, starts_on, ends_on)
+          VALUES ('44444444-4444-4444-8444-444444444444', ${studentId}, ${sessionId}, '2026-06-01', '2026-06-30')
+        `);
+      });
+    } finally {
+      if (!extensionWasInstalled) {
+        await db.execute(sql.raw('DROP EXTENSION IF EXISTS "btree_gist"'));
+      }
+    }
+  });
+
+  it('enforces at most one primary guardian per student', async () => {
+    const primaryIndex = getTableConfig(guardianRelationships).indexes.find(
+      (index) => index.config.name === 'guardian_relationship_one_primary_unique',
+    );
+    expect(primaryIndex).toBeDefined();
+    if (!primaryIndex?.config.where) {
+      throw new Error('Primary guardian unique index is missing its partial predicate.');
+    }
+
+    const whereSql = new PgDialect()
+      .sqlToQuery(primaryIndex.config.where)
+      .sql.replaceAll('"guardian_relationships".', '');
+    const institutionId = '11111111-1111-4111-8111-111111111111';
+    const studentId = '22222222-2222-4222-8222-222222222222';
+
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql.raw(`
+        CREATE TEMP TABLE guardian_primary_unique_test (
+          institution_id uuid NOT NULL,
+          student_id uuid NOT NULL,
+          guardian_contact_id uuid NOT NULL,
+          is_primary boolean NOT NULL
+        ) ON COMMIT DROP
+      `),
+      );
+      await tx.execute(
+        sql.raw(`CREATE UNIQUE INDEX guardian_primary_unique_test_unique
+        ON guardian_primary_unique_test (institution_id, student_id) WHERE (${whereSql})`),
+      );
+      await tx.execute(sql`
+        INSERT INTO guardian_primary_unique_test
+          (institution_id, student_id, guardian_contact_id, is_primary)
+        VALUES (${institutionId}, ${studentId}, '33333333-3333-4333-8333-333333333333', true)
+      `);
+      await tx.execute(sql`
+        INSERT INTO guardian_primary_unique_test
+          (institution_id, student_id, guardian_contact_id, is_primary)
+        VALUES (${institutionId}, ${studentId}, '44444444-4444-4444-8444-444444444444', false)
+      `);
+      await expect(
+        tx.execute(sql`
+        INSERT INTO guardian_primary_unique_test
+          (institution_id, student_id, guardian_contact_id, is_primary)
+        VALUES (${institutionId}, ${studentId}, '55555555-5555-4555-8555-555555555555', true)
+      `),
+      ).rejects.toThrow();
+    });
+  });
+
+  it('enforces class/session section mode with checks and a composite foreign key', async () => {
+    const placementConfig = getTableConfig(studentPlacements);
+    const modeCheck = placementConfig.checks.find(
+      (constraint) => constraint.name === 'student_placement_section_mode_check',
+    );
+    const modeForeignKey = placementConfig.foreignKeys.find(
+      (constraint) => constraint.getName() === 'student_placement_section_mode_fk',
+    );
+    const parentModeIndex = getTableConfig(classOfferings).indexes.find(
+      (index) => index.config.name === 'class_offering_tenant_id_section_mode_unique',
+    );
+
+    expect(modeCheck).toBeDefined();
+    expect(modeForeignKey).toBeDefined();
+    expect(parentModeIndex).toBeDefined();
+    if (!modeCheck || !modeForeignKey || !parentModeIndex) {
+      throw new Error('Section-mode schema constraints are incomplete.');
+    }
+
+    const checkSql = new PgDialect()
+      .sqlToQuery(modeCheck.value)
+      .sql.replaceAll('"student_placements".', '');
+    const reference = modeForeignKey.reference();
+    const childColumns = reference.columns.map((column) => `"${column.name}"`).join(', ');
+    const parentColumns = reference.foreignColumns.map((column) => `"${column.name}"`).join(', ');
+    const uniqueColumns = parentModeIndex.config.columns
+      .map((column) => ('name' in column ? `"${column.name}"` : ''))
+      .join(', ');
+
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql.raw(`CREATE TEMP TABLE class_offering_mode_test (
+          institution_id uuid NOT NULL,
+          id uuid NOT NULL,
+          sections_enabled boolean NOT NULL,
+          CONSTRAINT class_offering_mode_test_unique UNIQUE (${uniqueColumns})
+        ) ON COMMIT DROP`),
+      );
+      await tx.execute(
+        sql.raw(`CREATE TEMP TABLE student_placement_mode_test (
+          institution_id uuid NOT NULL,
+          class_offering_id uuid NOT NULL,
+          sections_enabled boolean NOT NULL,
+          section_offering_id uuid,
+          CONSTRAINT student_placement_mode_test_check CHECK (${checkSql}),
+          CONSTRAINT student_placement_mode_test_fk FOREIGN KEY (${childColumns})
+            REFERENCES class_offering_mode_test (${parentColumns})
+        ) ON COMMIT DROP`),
+      );
+      await tx.execute(sql`
+        INSERT INTO class_offering_mode_test (institution_id, id, sections_enabled)
+        VALUES
+          ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false),
+          ('11111111-1111-4111-8111-111111111111', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true)
+      `);
+      await tx.execute(sql`
+        INSERT INTO student_placement_mode_test
+          (institution_id, class_offering_id, sections_enabled, section_offering_id)
+        VALUES
+          ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false, NULL),
+          ('11111111-1111-4111-8111-111111111111', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', true, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+      `);
+
+      await tx.execute(sql.raw('SAVEPOINT invalid_section_mode_check'));
+      await expect(
+        tx.execute(sql`
+          INSERT INTO student_placement_mode_test
+            (institution_id, class_offering_id, sections_enabled, section_offering_id)
+          VALUES
+            ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+        `),
+      ).rejects.toThrow();
+      await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT invalid_section_mode_check'));
+      await tx.execute(sql.raw('RELEASE SAVEPOINT invalid_section_mode_check'));
+
+      await tx.execute(sql.raw('SAVEPOINT invalid_section_mode_fk'));
+      await expect(
+        tx.execute(sql`
+          INSERT INTO student_placement_mode_test
+            (institution_id, class_offering_id, sections_enabled, section_offering_id)
+          VALUES
+            ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', true, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+        `),
+      ).rejects.toThrow();
+      await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT invalid_section_mode_fk'));
+      await tx.execute(sql.raw('RELEASE SAVEPOINT invalid_section_mode_fk'));
+
+      await expect(
+        tx.execute(sql`
+          UPDATE class_offering_mode_test
+          SET sections_enabled = true
+          WHERE id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+        `),
+      ).rejects.toThrow();
+    });
   });
 });

@@ -1,0 +1,5 @@
+ALTER TABLE "fee_records" ADD COLUMN "academic_session_id" uuid NOT NULL;--> statement-breakpoint
+ALTER TABLE "fee_records" ADD COLUMN "financial_event_id" uuid NOT NULL;--> statement-breakpoint
+ALTER TABLE "fee_records" ADD CONSTRAINT "fee_record_session_tenant_fk" FOREIGN KEY ("institution_id","academic_session_id") REFERENCES "public"."academic_sessions"("institution_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "fee_records" ADD CONSTRAINT "fee_record_event_student_tenant_fk" FOREIGN KEY ("institution_id","financial_event_id","student_id") REFERENCES "public"."financial_events"("institution_id","id","student_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "fee_payment_financial_event_unique" ON "fee_payments" USING btree ("institution_id","financial_event_id") WHERE "financial_event_id" IS NOT NULL;

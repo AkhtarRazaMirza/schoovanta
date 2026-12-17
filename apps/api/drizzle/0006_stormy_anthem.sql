@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS "class_offering_tenant_id_unique" ON "class_offerings" USING btree ("institution_id","id");

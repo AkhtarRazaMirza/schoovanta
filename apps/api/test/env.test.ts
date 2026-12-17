@@ -12,6 +12,10 @@ describe('environment validation', () => {
   it('validates the complete runtime environment', () => {
     expect(envSchema.parse(testEnvironment)).toEqual({
       NODE_ENV: 'test',
+      APP_ENV: 'development',
+      DEV_AUTH_BYPASS: false,
+      NEXT_PUBLIC_APP_ENV: 'development',
+      NEXT_PUBLIC_DEV_PREVIEW: false,
       PORT: 4000,
       CLIENT_URL: 'http://localhost:3000',
       DATABASE_URL: 'postgresql://user:password@localhost:5432/test_database',

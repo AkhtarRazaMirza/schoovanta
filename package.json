@@ -13,7 +13,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm --filter @schoovanta/api test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "ui:check": "bash scripts/ui-lock.sh check"
   },
   "devDependencies": {
     "eslint": "9.39.5",

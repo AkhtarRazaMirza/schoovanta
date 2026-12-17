@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS "fee_payment_tenant_id_unique" ON "fee_payments" USING btree ("institution_id","id");
