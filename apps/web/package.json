@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "prebuild": "bash ../../scripts/ui-lock.sh check",
+    "ui:check": "bash ../../scripts/ui-lock.sh check"
   },
   "dependencies": {
     "next": "16.5.1",

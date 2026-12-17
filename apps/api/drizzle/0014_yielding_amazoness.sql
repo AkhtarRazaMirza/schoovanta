@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "fee_record_assignment_plan_item_unique" ON "fee_records" USING btree ("institution_id","fee_assignment_id","fee_plan_item_id") WHERE "fee_records"."fee_assignment_id" IS NOT NULL;

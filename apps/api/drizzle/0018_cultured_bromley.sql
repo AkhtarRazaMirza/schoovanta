@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "guardian_relationship_one_primary_unique" ON "guardian_relationships" USING btree ("institution_id","student_id") WHERE "guardian_relationships"."is_primary" = true;

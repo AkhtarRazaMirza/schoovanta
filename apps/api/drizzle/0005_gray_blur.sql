@@ -1,0 +1,2 @@
+ALTER TABLE "financial_events" DROP CONSTRAINT "financial_event_reversal_reference_check";--> statement-breakpoint
+ALTER TABLE "financial_events" ADD CONSTRAINT "financial_event_reversal_reference_check" CHECK (("financial_events"."event_type" IN ('allocation_reversed', 'payment_reversed', 'cheque_returned') AND "financial_events"."reverses_event_id" IS NOT NULL) OR ("financial_events"."event_type" NOT IN ('allocation_reversed', 'payment_reversed', 'cheque_returned') AND "financial_events"."reverses_event_id" IS NULL));

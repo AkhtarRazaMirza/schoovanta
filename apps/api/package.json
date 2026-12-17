@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
-    "db:migrate": "drizzle-kit migrate --config=drizzle.config.ts"
+    "db:migrate": "drizzle-kit migrate --config=drizzle.config.ts",
+    "db:seed:permissions": "tsx src/db/seeds/permissions.ts",
+    "db:bootstrap-school": "tsx src/db/seeds/bootstrap-school.ts",
+    "db:seed:demo": "tsx src/db/seeds/demo-school.ts"
   },
   "dependencies": {
     "cors": "^2.8.6",

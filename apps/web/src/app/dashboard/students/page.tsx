@@ -1,0 +1,237 @@
+'use client';
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { DashboardSidebar } from '../../components/dashboard-sidebar';
+import { WorkspaceLoading } from '../../components/workspace-loading';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+type ApiResult<T> = { data?: T; meta?: { total?: number; page?: number; totalPages?: number }; error?: { message?: string } };
+type Session = { id: string; name: string; startsOn: string; endsOn: string; status: string };
+type ClassOffering = { id: string; name: string; offeringId: string | null; academicSessionId: string | null; sectionsEnabled: boolean | null };
+type Section = { id: string; classOfferingId: string; label: string; className: string; sectionCode: string };
+type Student = { id: string; enrollmentId?: string | null; admissionNumber: string | null; fullName: string; admissionDate: string; status: string; className: string | null; sectionLabel: string | null };
+type Workspace = { user: { id: string; fullName: string; email: string }; institution: { name: string; slug: string; roles: string[]; permissions: string[] } };
+
+function today() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export default function StudentsPage() {
+  const router = useRouter();
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionId, setSessionId] = useState('');
+  const [offerings, setOfferings] = useState<ClassOffering[]>([]);
+  const [sections, setSections] = useState<Section[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [form, setForm] = useState({
+    admissionNumber: '', fullName: '', dateOfBirth: '', admissionDate: today(),
+    classOfferingId: '', sectionOfferingId: '', placementStartsOn: today(),
+    guardianName: '', guardianPhone: '', guardianRelationship: 'Parent',
+  });
+
+  const selectedOffering = useMemo(() => offerings.find((item) => item.offeringId === form.classOfferingId), [offerings, form.classOfferingId]);
+  const availableSections = useMemo(() => sections.filter((item) => item.classOfferingId === form.classOfferingId), [sections, form.classOfferingId]);
+
+  const loadStudents = useCallback(async (slug: string, selectedSession: string, query = '', selectedPage = 1) => {
+    const params = new URLSearchParams({ page: String(selectedPage), pageSize: '25' });
+    if (selectedSession) params.set('academicSessionId', selectedSession);
+    if (query.trim()) params.set('q', query.trim());
+    const response = await fetch(`${API_URL}/api/v1/people/students?${params}`, {
+      credentials: 'include', headers: { 'x-institution-slug': slug }, cache: 'no-store',
+    });
+    const result = (await response.json()) as ApiResult<Student[]>;
+    if (!response.ok) throw new Error(result.error?.message ?? 'Unable to load student records.');
+    setStudents(result.data ?? []);
+    setTotal(result.meta?.total ?? 0);
+    setPage(result.meta?.page ?? selectedPage);
+    setTotalPages(result.meta?.totalPages ?? 1);
+  }, []);
+
+  const loadSessionData = useCallback(async (slug: string, selectedSession: string) => {
+    const headers = { 'x-institution-slug': slug };
+    const [classResponse, sectionResponse] = await Promise.all([
+      fetch(`${API_URL}/api/v1/school/classes?academicSessionId=${selectedSession}`, { credentials: 'include', headers, cache: 'no-store' }),
+      fetch(`${API_URL}/api/v1/school/sections?academicSessionId=${selectedSession}`, { credentials: 'include', headers, cache: 'no-store' }),
+    ]);
+    const classResult = (await classResponse.json()) as ApiResult<ClassOffering[]>;
+    const sectionResult = (await sectionResponse.json()) as ApiResult<Section[]>;
+    if (!classResponse.ok || !sectionResponse.ok) throw new Error('Unable to load class and section options.');
+    const classRows = (classResult.data ?? []).filter((row) => row.offeringId);
+    setOfferings(classRows);
+    setSections(sectionResult.data ?? []);
+    setForm((current) => ({ ...current, classOfferingId: classRows[0]?.offeringId ?? '', sectionOfferingId: '' }));
+    await loadStudents(slug, selectedSession);
+  }, [loadStudents]);
+
+  useEffect(() => {
+    let active = true;
+    async function bootstrapWorkspace() {
+      const slug = sessionStorage.getItem('schoovanta_institution_slug');
+      if (!slug) { router.replace('/login'); return; }
+      try {
+        const [contextResponse, sessionsResponse] = await Promise.all([
+          fetch(`${API_URL}/api/v1/auth/me`, { credentials: 'include', headers: { 'x-institution-slug': slug }, cache: 'no-store' }),
+          fetch(`${API_URL}/api/v1/school/academic-sessions`, { credentials: 'include', headers: { 'x-institution-slug': slug }, cache: 'no-store' }),
+        ]);
+        const contextResult = (await contextResponse.json()) as ApiResult<Workspace>;
+        const sessionResult = (await sessionsResponse.json()) as ApiResult<Session[]>;
+        if (!active) return;
+        if (!contextResponse.ok || !contextResult.data) { sessionStorage.removeItem('schoovanta_institution_slug'); router.replace('/login'); return; }
+        if (!sessionsResponse.ok) throw new Error('Unable to load academic sessions.');
+        setWorkspace(contextResult.data);
+        const rows = sessionResult.data ?? [];
+        setSessions(rows);
+        const selected = rows.find((row) => row.status === 'active') ?? rows[0];
+        if (selected) {
+          setSessionId(selected.id);
+          await loadSessionData(slug, selected.id);
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : 'Unable to load the student workspace.');
+      } finally { if (active) setLoading(false); }
+    }
+    void bootstrapWorkspace();
+    return () => { active = false; };
+  }, [loadSessionData, router]);
+
+  async function changeSession(nextSessionId: string) {
+    setPage(1);
+    setSessionId(nextSessionId);
+    setSearch('');
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    setLoading(true); setError('');
+    try { await loadSessionData(slug, nextSessionId); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to load this session.'); }
+    finally { setLoading(false); }
+  }
+
+  async function searchStudents(value: string) {
+    setPage(1);
+    setSearch(value);
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    try { await loadStudents(slug, sessionId, value, 1); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Search failed.'); }
+  }
+
+  async function changePage(nextPage: number) {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    setLoading(true);
+    setError('');
+    try { await loadStudents(slug, sessionId, search, nextPage); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to change student page.'); }
+    finally { setLoading(false); }
+  }
+
+  async function createStudent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug || !sessionId || !form.classOfferingId) return;
+    setSaving(true); setError(''); setSuccess('');
+    const payload: Record<string, unknown> = {
+      admissionNumber: form.admissionNumber.trim() || undefined,
+      fullName: form.fullName.trim(),
+      dateOfBirth: form.dateOfBirth || undefined,
+      admissionDate: form.admissionDate,
+      academicSessionId: sessionId,
+      classOfferingId: form.classOfferingId,
+      sectionOfferingId: form.sectionOfferingId || undefined,
+      placementStartsOn: form.placementStartsOn,
+    };
+    if (form.guardianName.trim()) payload.guardian = {
+      fullName: form.guardianName.trim(),
+      phone: form.guardianPhone.trim() || undefined,
+      relationship: form.guardianRelationship,
+    };
+    try {
+      const response = await fetch(`${API_URL}/api/v1/people/students`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'x-institution-slug': slug },
+        body: JSON.stringify(payload),
+      });
+      const result = (await response.json()) as ApiResult<Student>;
+      if (!response.ok) throw new Error(result.error?.message ?? 'Unable to admit this student.');
+      setSuccess(`${form.fullName} was admitted successfully.`);
+      setShowForm(false);
+      setForm((current) => ({ ...current, admissionNumber: '', fullName: '', dateOfBirth: '', guardianName: '', guardianPhone: '' }));
+      await loadStudents(slug, sessionId, search, page);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to admit this student.'); }
+    finally { setSaving(false); }
+  }
+
+  async function signOut() {
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    try { await fetch(`${API_URL}/api/v1/auth/logout`, { method: 'POST', credentials: 'include', headers: slug ? { 'x-institution-slug': slug } : {} }); }
+    finally { sessionStorage.removeItem('schoovanta_institution_slug'); router.replace('/login'); }
+  }
+
+  if (loading && !workspace) return <WorkspaceLoading label="Opening student records" />;
+  if (!workspace) return <main className="dashboard-loading">{error || 'No school workspace is available.'}</main>;
+  return (
+    <main className="dashboard-page">
+      <DashboardSidebar user={workspace.user} institution={workspace.institution} activePath="/dashboard/students" onSignOut={signOut} />
+
+      <section id="workspace-main" className="dashboard-main students-main">
+        <header className="dashboard-topbar"><div><span className="topbar-label">{workspace.institution.name}</span><h1>Students</h1></div><div className="topbar-meta">{sessions.find((session) => session.id === sessionId) ? <span className="session-chip">{sessions.find((session) => session.id === sessionId)?.name}</span> : null}<span className="role-chip">{workspace.institution.roles.join(' · ').replaceAll('_', ' ')}</span></div></header>
+        <div className="students-heading"><div><p className="eyebrow">STUDENT RECORDS</p><h2>Admissions & enrollment</h2><p>Manage student profiles, class placement and guardian details.</p></div><button className="primary-action" onClick={() => { setShowForm((value) => !value); setError(''); }}>＋ Add student</button></div>
+
+        {error ? <p className="workspace-error" role="alert">{error}</p> : null}
+        {success ? <p className="workspace-success" role="status">{success}</p> : null}
+
+        {showForm ? (
+          <form className="student-form-card" onSubmit={createStudent}>
+            <div className="form-card-heading"><div><p className="eyebrow">NEW ADMISSION</p><h3>Student information</h3></div><button type="button" className="icon-close" aria-label="Close form" onClick={() => setShowForm(false)}>×</button></div>
+            <div className="student-form-grid">
+              <label>Full name<input value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} placeholder="Student full name" minLength={2} maxLength={180} required /></label>
+              <label>Admission number <span className="optional-label">Optional</span><input value={form.admissionNumber} onChange={(event) => setForm({ ...form, admissionNumber: event.target.value })} placeholder="e.g. 2026/001" maxLength={64} /></label>
+              <label>Date of birth<input type="date" value={form.dateOfBirth} onChange={(event) => setForm({ ...form, dateOfBirth: event.target.value })} /></label>
+              <label>Admission date<input type="date" value={form.admissionDate} onChange={(event) => setForm({ ...form, admissionDate: event.target.value, placementStartsOn: event.target.value })} required /></label>
+              <label>Academic session<select value={sessionId} onChange={(event) => void changeSession(event.target.value)} required>{sessions.map((session) => <option key={session.id} value={session.id}>{session.name}</option>)}</select></label>
+              <label>Class<select value={form.classOfferingId} onChange={(event) => setForm({ ...form, classOfferingId: event.target.value, sectionOfferingId: '' })} required><option value="">Select class</option>{offerings.map((item) => <option key={item.offeringId} value={item.offeringId ?? ''}>{item.name}</option>)}</select></label>
+              {selectedOffering?.sectionsEnabled ? <label>Section<select value={form.sectionOfferingId} onChange={(event) => setForm({ ...form, sectionOfferingId: event.target.value })} required><option value="">Select section</option>{availableSections.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}</select></label> : null}
+              <label>Placement start date<input type="date" value={form.placementStartsOn} onChange={(event) => setForm({ ...form, placementStartsOn: event.target.value })} required /></label>
+            </div>
+            <div className="guardian-form-heading"><h4>Primary guardian</h4><span className="optional-label">Optional</span></div>
+            <div className="student-form-grid guardian-form-grid">
+              <label>Guardian name<input value={form.guardianName} onChange={(event) => setForm({ ...form, guardianName: event.target.value })} placeholder="Parent or guardian" maxLength={180} /></label>
+              <label>Phone number<input value={form.guardianPhone} onChange={(event) => setForm({ ...form, guardianPhone: event.target.value })} placeholder="+91…" maxLength={32} /></label>
+              <label>Relationship<select value={form.guardianRelationship} onChange={(event) => setForm({ ...form, guardianRelationship: event.target.value })}><option>Parent</option><option>Father</option><option>Mother</option><option>Guardian</option><option>Grandparent</option><option>Other</option></select></label>
+            </div>
+            <div className="form-actions"><button type="button" className="secondary-button" onClick={() => setShowForm(false)}>Cancel</button><button className="primary-action" type="submit" disabled={saving || !offerings.length}>{saving ? 'Saving admission…' : 'Create student record'}</button></div>
+          </form>
+        ) : null}
+
+        <div className="students-toolbar"><div className="student-count"><strong>{total}</strong><span>students in this session</span></div><div className="student-filters"><select aria-label="Academic session filter" value={sessionId} onChange={(event) => void changeSession(event.target.value)}>{sessions.map((session) => <option key={session.id} value={session.id}>{session.name}</option>)}</select><input aria-label="Search students" placeholder="Search name or admission no…" value={search} onChange={(event) => void searchStudents(event.target.value)} /></div></div>
+
+        <div className="student-table-card">
+          <div className="student-table-head"><span>STUDENT</span><span>CLASS / SECTION</span><span>ADMISSION DATE</span><span>STATUS</span></div>
+          {loading ? <div className="empty-students">Loading student records…</div> : students.length ? students.map((student) => (
+            <article className="student-table-row" key={`${student.id}-${student.enrollmentId ?? 'none'}`}>
+              <div className="student-identity"><span className="student-avatar">{student.fullName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}</span><span><strong>{student.fullName}</strong><small>{student.admissionNumber || 'No admission number'}</small></span></div>
+              <span className="student-class">{student.className || 'Not enrolled'}{student.sectionLabel ? <small>Section {student.sectionLabel}</small> : null}</span>
+              <span className="student-date">{new Date(`${student.admissionDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+              <span><span className={`student-status status-${student.status}`}>{student.status}</span></span>
+            </article>
+          )) : <div className="empty-students"><span className="empty-students-icon">♧</span><h3>{search ? 'No matching students' : 'No student records yet'}</h3><p>{search ? 'Try another name or admission number.' : 'Add your first student to start building this session’s roster.'}</p>{!search ? <button className="secondary-button" onClick={() => setShowForm(true)}>Add first student</button> : null}</div>}
+        </div>
+        {totalPages > 1 ? <nav className="student-pagination" aria-label="Student list pages"><span>Page {page} of {totalPages}</span><div><button className="secondary-button" type="button" onClick={() => void changePage(page - 1)} disabled={loading || page <= 1}>Previous</button><button className="secondary-button" type="button" onClick={() => void changePage(page + 1)} disabled={loading || page >= totalPages}>Next</button></div></nav> : null}
+      </section>
+    </main>
+  );
+}
