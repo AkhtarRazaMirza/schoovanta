@@ -1,11 +1,4 @@
-import {
-  foreignKey,
-  pgTable,
-  timestamp,
-  uniqueIndex,
-  uuid,
-  varchar,
-} from 'drizzle-orm/pg-core';
+import { foreignKey, pgTable, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, institutionIdColumn } from '../common/columns.js';
 import { institutions } from '../tenant/institutions.js';
 import { paymentReceipts } from './payment-receipts.js';
@@ -18,7 +11,9 @@ export const paymentReceiptVoids = pgTable(
     institutionId: institutionIdColumn().notNull(),
     receiptId: uuid('receipt_id').notNull(),
     replacementReceiptId: uuid('replacement_receipt_id'),
-    voidedByUserId: uuid('voided_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    voidedByUserId: uuid('voided_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
     voidedAt: timestamp('voided_at', { withTimezone: true }).defaultNow().notNull(),
     reason: varchar('reason', { length: 500 }).notNull(),
     createdAt: createdAtColumn(),

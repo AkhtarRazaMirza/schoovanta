@@ -1,11 +1,4 @@
-import {
-  date,
-  foreignKey,
-  pgTable,
-  uniqueIndex,
-  uuid,
-  varchar,
-} from 'drizzle-orm/pg-core';
+import { date, foreignKey, pgTable, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, institutionIdColumn } from '../common/columns.js';
 import { institutions } from '../tenant/institutions.js';
 import { feePayments } from './fee-payments.js';

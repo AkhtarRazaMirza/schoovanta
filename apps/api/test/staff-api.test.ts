@@ -12,7 +12,9 @@ describe('staff and teacher assignment API access controls', () => {
   });
 
   it('requires authentication before creating staff', async () => {
-    const response = await request(app).post('/api/v1/people/staff').send({ fullName: 'Teacher One' });
+    const response = await request(app)
+      .post('/api/v1/people/staff')
+      .send({ fullName: 'Teacher One' });
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });

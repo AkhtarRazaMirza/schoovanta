@@ -73,7 +73,8 @@ describe('PostgreSQL database connection', () => {
 
     try {
       await db.transaction(async (tx) => {
-        await tx.execute(sql.raw(`
+        await tx.execute(
+          sql.raw(`
           CREATE TEMP TABLE student_placement_overlap_test (
             institution_id uuid NOT NULL,
             student_id uuid NOT NULL,
@@ -87,7 +88,8 @@ describe('PostgreSQL database connection', () => {
               daterange(starts_on, ends_on, '[]') WITH &&
             )
           ) ON COMMIT DROP
-        `));
+        `),
+        );
 
         const institutionId = '11111111-1111-4111-8111-111111111111';
         const studentId = '22222222-2222-4222-8222-222222222222';
@@ -102,11 +104,13 @@ describe('PostgreSQL database connection', () => {
         `);
 
         await tx.execute(sql.raw('SAVEPOINT overlapping_historical_placement'));
-        await expect(tx.execute(sql`
+        await expect(
+          tx.execute(sql`
           INSERT INTO student_placement_overlap_test
             (institution_id, student_id, academic_session_id, starts_on, ends_on)
           VALUES (${institutionId}, ${studentId}, ${sessionId}, '2026-06-30', '2026-07-15')
-        `)).rejects.toThrow();
+        `),
+        ).rejects.toThrow();
         await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT overlapping_historical_placement'));
         await tx.execute(sql.raw('RELEASE SAVEPOINT overlapping_historical_placement'));
 
@@ -117,11 +121,13 @@ describe('PostgreSQL database connection', () => {
         `);
 
         await tx.execute(sql.raw('SAVEPOINT overlap_with_open_placement'));
-        await expect(tx.execute(sql`
+        await expect(
+          tx.execute(sql`
           INSERT INTO student_placement_overlap_test
             (institution_id, student_id, academic_session_id, starts_on, ends_on)
           VALUES (${institutionId}, ${studentId}, ${sessionId}, '2026-10-01', NULL)
-        `)).rejects.toThrow();
+        `),
+        ).rejects.toThrow();
         await tx.execute(sql.raw('ROLLBACK TO SAVEPOINT overlap_with_open_placement'));
         await tx.execute(sql.raw('RELEASE SAVEPOINT overlap_with_open_placement'));
 
@@ -147,22 +153,27 @@ describe('PostgreSQL database connection', () => {
       throw new Error('Primary guardian unique index is missing its partial predicate.');
     }
 
-    const whereSql = new PgDialect().sqlToQuery(primaryIndex.config.where).sql
-      .replaceAll('"guardian_relationships".', '');
+    const whereSql = new PgDialect()
+      .sqlToQuery(primaryIndex.config.where)
+      .sql.replaceAll('"guardian_relationships".', '');
     const institutionId = '11111111-1111-4111-8111-111111111111';
     const studentId = '22222222-2222-4222-8222-222222222222';
 
     await db.transaction(async (tx) => {
-      await tx.execute(sql.raw(`
+      await tx.execute(
+        sql.raw(`
         CREATE TEMP TABLE guardian_primary_unique_test (
           institution_id uuid NOT NULL,
           student_id uuid NOT NULL,
           guardian_contact_id uuid NOT NULL,
           is_primary boolean NOT NULL
         ) ON COMMIT DROP
-      `));
-      await tx.execute(sql.raw(`CREATE UNIQUE INDEX guardian_primary_unique_test_unique
-        ON guardian_primary_unique_test (institution_id, student_id) WHERE (${whereSql})`));
+      `),
+      );
+      await tx.execute(
+        sql.raw(`CREATE UNIQUE INDEX guardian_primary_unique_test_unique
+        ON guardian_primary_unique_test (institution_id, student_id) WHERE (${whereSql})`),
+      );
       await tx.execute(sql`
         INSERT INTO guardian_primary_unique_test
           (institution_id, student_id, guardian_contact_id, is_primary)
@@ -173,11 +184,13 @@ describe('PostgreSQL database connection', () => {
           (institution_id, student_id, guardian_contact_id, is_primary)
         VALUES (${institutionId}, ${studentId}, '44444444-4444-4444-8444-444444444444', false)
       `);
-      await expect(tx.execute(sql`
+      await expect(
+        tx.execute(sql`
         INSERT INTO guardian_primary_unique_test
           (institution_id, student_id, guardian_contact_id, is_primary)
         VALUES (${institutionId}, ${studentId}, '55555555-5555-4555-8555-555555555555', true)
-      `)).rejects.toThrow();
+      `),
+      ).rejects.toThrow();
     });
   });
 

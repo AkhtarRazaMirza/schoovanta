@@ -3,7 +3,11 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import { createServer } from '../src/config/server.js';
 import { createAuthRouter } from '../src/modules/auth/router.js';
-import { createRequireInstitution, createRequireSession, requirePermission } from '../src/modules/auth/middleware.js';
+import {
+  createRequireInstitution,
+  createRequireSession,
+  requirePermission,
+} from '../src/modules/auth/middleware.js';
 import { hashPassword, hashSessionToken, verifyPassword } from '../src/modules/auth/password.js';
 import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
 
@@ -19,18 +23,34 @@ const institution: InstitutionAuthContext = {
 function createRepository(): AuthRepository {
   const passwordHash = '$2b$invalid';
   return {
-    findUserByEmail: vi.fn(async (email: string) => email === 'owner@example.com'
-      ? { id: 'user-1', email, fullName: 'School Owner', passwordHash, isActive: true }
-      : undefined),
+    findUserByEmail: vi.fn(async (email: string) =>
+      email === 'owner@example.com'
+        ? { id: 'user-1', email, fullName: 'School Owner', passwordHash, isActive: true }
+        : undefined,
+    ),
     findInstitutionContext: vi.fn(async (userId: string, slug: string) =>
-      userId === 'user-1' && slug === 'green-valley' ? institution : undefined),
-    findSession: vi.fn(async (tokenHash: string) => tokenHash === hashSessionToken('valid-session-token')
-      ? { id: 'session-1', userId: 'user-1', expiresAt: new Date(Date.now() + 60_000), revokedAt: null, email: 'owner@example.com', fullName: 'School Owner' }
-      : undefined),
+      userId === 'user-1' && slug === 'green-valley' ? institution : undefined,
+    ),
+    findSession: vi.fn(async (tokenHash: string) =>
+      tokenHash === hashSessionToken('valid-session-token')
+        ? {
+            id: 'session-1',
+            userId: 'user-1',
+            expiresAt: new Date(Date.now() + 60_000),
+            revokedAt: null,
+            email: 'owner@example.com',
+            fullName: 'School Owner',
+          }
+        : undefined,
+    ),
     createSession: vi.fn(async () => undefined),
     revokeSession: vi.fn(async () => undefined),
     createPasswordResetToken: vi.fn(async () => undefined),
-    findPasswordResetToken: vi.fn(async (tokenHash: string) => tokenHash === hashSessionToken('valid-reset-token-abcdefghijklmnopqrstuvwxyz123456') ? { id: 'reset-1', userId: 'user-1' } : undefined),
+    findPasswordResetToken: vi.fn(async (tokenHash: string) =>
+      tokenHash === hashSessionToken('valid-reset-token-abcdefghijklmnopqrstuvwxyz123456')
+        ? { id: 'reset-1', userId: 'user-1' }
+        : undefined,
+    ),
     completePasswordReset: vi.fn(async () => true),
   };
 }
@@ -62,9 +82,11 @@ describe('authentication routes', () => {
   beforeEach(async () => {
     repository = createRepository();
     passwordHash = await hashPassword('Correct-password-123!');
-    vi.mocked(repository.findUserByEmail).mockImplementation(async (email) => email === 'owner@example.com'
-      ? { id: 'user-1', email, fullName: 'School Owner', passwordHash, isActive: true }
-      : undefined);
+    vi.mocked(repository.findUserByEmail).mockImplementation(async (email) =>
+      email === 'owner@example.com'
+        ? { id: 'user-1', email, fullName: 'School Owner', passwordHash, isActive: true }
+        : undefined,
+    );
     app = express();
     app.use(express.json());
     app.use('/test-auth', createAuthRouter(repository));
@@ -72,24 +94,39 @@ describe('authentication routes', () => {
 
   it('creates a session only after valid credentials and active school membership', async () => {
     const response = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com', password: 'Correct-password-123!', institutionSlug: 'green-valley',
+      email: 'owner@example.com',
+      password: 'Correct-password-123!',
+      institutionSlug: 'green-valley',
     });
 
     expect(response.status).toBe(200);
-    expect(response.body.data.user).toEqual({ id: 'user-1', email: 'owner@example.com', fullName: 'School Owner' });
+    expect(response.body.data.user).toEqual({
+      id: 'user-1',
+      email: 'owner@example.com',
+      fullName: 'School Owner',
+    });
     expect(response.body.data.institution).toEqual(institution);
     expect(response.headers['set-cookie'][0]).toContain('HttpOnly');
     expect(response.headers['set-cookie'][0]).toContain('SameSite=Lax');
     expect(repository.createSession).toHaveBeenCalledOnce();
-    expect(repository.createSession).toHaveBeenCalledWith('user-1', 'institution-1', expect.any(String), expect.any(Date));
+    expect(repository.createSession).toHaveBeenCalledWith(
+      'user-1',
+      'institution-1',
+      expect.any(String),
+      expect.any(Date),
+    );
   });
 
   it('returns the same credential error for unknown users and wrong passwords', async () => {
     const wrongPassword = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com', password: 'wrong-password', institutionSlug: 'green-valley',
+      email: 'owner@example.com',
+      password: 'wrong-password',
+      institutionSlug: 'green-valley',
     });
     const unknownUser = await request(app).post('/test-auth/login').send({
-      email: 'missing@example.com', password: 'wrong-password', institutionSlug: 'green-valley',
+      email: 'missing@example.com',
+      password: 'wrong-password',
+      institutionSlug: 'green-valley',
     });
 
     expect(wrongPassword.status).toBe(401);
@@ -100,7 +137,9 @@ describe('authentication routes', () => {
   it('does not create a session for a user without active membership', async () => {
     vi.mocked(repository.findInstitutionContext).mockResolvedValueOnce(undefined);
     const response = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com', password: 'Correct-password-123!', institutionSlug: 'other-school',
+      email: 'owner@example.com',
+      password: 'Correct-password-123!',
+      institutionSlug: 'other-school',
     });
 
     expect(response.status).toBe(403);
@@ -108,7 +147,9 @@ describe('authentication routes', () => {
   });
 
   it('rejects malformed login payloads', async () => {
-    const response = await request(app).post('/test-auth/login').send({ email: 'not-an-email', password: '', institutionSlug: 'bad slug' });
+    const response = await request(app)
+      .post('/test-auth/login')
+      .send({ email: 'not-an-email', password: '', institutionSlug: 'bad slug' });
     expect(response.status).toBe(400);
     expect(repository.findUserByEmail).not.toHaveBeenCalled();
   });
@@ -158,40 +199,70 @@ describe('development preview authentication', () => {
   });
 
   afterEach(() => {
-    if (original.appEnv === undefined) delete process.env.APP_ENV; else process.env.APP_ENV = original.appEnv;
-    if (original.nodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = original.nodeEnv;
-    if (original.bypass === undefined) delete process.env.DEV_AUTH_BYPASS; else process.env.DEV_AUTH_BYPASS = original.bypass;
+    if (original.appEnv === undefined) delete process.env.APP_ENV;
+    else process.env.APP_ENV = original.appEnv;
+    if (original.nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = original.nodeEnv;
+    if (original.bypass === undefined) delete process.env.DEV_AUTH_BYPASS;
+    else process.env.DEV_AUTH_BYPASS = original.bypass;
   });
 
   it('loads only the seeded demo Principal identity without a session cookie', async () => {
     const repository = createRepository();
     vi.mocked(repository.findUserByEmail).mockResolvedValue({
-      id: 'demo-principal', email: 'principal@demo.schoovanta.test', fullName: 'Demo Principal', passwordHash: null, isActive: true,
+      id: 'demo-principal',
+      email: 'principal@demo.schoovanta.test',
+      fullName: 'Demo Principal',
+      passwordHash: null,
+      isActive: true,
     });
     vi.mocked(repository.findInstitutionContext).mockResolvedValue(institution);
     const app = express();
-    app.get('/preview', createRequireSession(repository), createRequireInstitution(repository), (request, response) => {
-      const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest).auth!;
-      response.json({ user: auth.user, institution: auth.institution });
-    });
+    app.get(
+      '/preview',
+      createRequireSession(repository),
+      createRequireInstitution(repository),
+      (request, response) => {
+        const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest)
+          .auth!;
+        response.json({ user: auth.user, institution: auth.institution });
+      },
+    );
     const response = await request(app).get('/preview').set('x-institution-slug', 'green-valley');
     expect(response.status).toBe(200);
     expect(response.body.user.email).toBe('principal@demo.schoovanta.test');
     expect(repository.findUserByEmail).toHaveBeenCalledWith('principal@demo.schoovanta.test');
-    expect(repository.findInstitutionContext).toHaveBeenCalledWith('demo-principal', 'green-valley');
+    expect(repository.findInstitutionContext).toHaveBeenCalledWith(
+      'demo-principal',
+      'green-valley',
+    );
   });
 
   it('uses the selected demo role cookie to load the matching seeded account', async () => {
     const repository = createRepository();
     vi.mocked(repository.findUserByEmail).mockResolvedValue({
-      id: 'demo-accountant', email: 'accountant@demo.schoovanta.test', fullName: 'Demo Accountant', passwordHash: null, isActive: true,
+      id: 'demo-accountant',
+      email: 'accountant@demo.schoovanta.test',
+      fullName: 'Demo Accountant',
+      passwordHash: null,
+      isActive: true,
     });
-    vi.mocked(repository.findInstitutionContext).mockResolvedValue({ ...institution, roles: ['accountant'], permissions: ['fee_plan.read'] });
+    vi.mocked(repository.findInstitutionContext).mockResolvedValue({
+      ...institution,
+      roles: ['accountant'],
+      permissions: ['fee_plan.read'],
+    });
     const app = express();
-    app.get('/preview', createRequireSession(repository), createRequireInstitution(repository), (request, response) => {
-      const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest).auth!;
-      response.json({ user: auth.user, institution: auth.institution });
-    });
+    app.get(
+      '/preview',
+      createRequireSession(repository),
+      createRequireInstitution(repository),
+      (request, response) => {
+        const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest)
+          .auth!;
+        response.json({ user: auth.user, institution: auth.institution });
+      },
+    );
     const response = await request(app)
       .get('/preview')
       .set('Cookie', 'schoovanta_dev_preview_role=accountant')
@@ -206,8 +277,12 @@ describe('development preview authentication', () => {
   it('rejects unknown development preview roles instead of falling back to an account', async () => {
     const repository = createRepository();
     const app = express();
-    app.get('/preview', createRequireSession(repository), (_request, response) => response.sendStatus(200));
-    const response = await request(app).get('/preview').set('Cookie', 'schoovanta_dev_preview_role=superuser');
+    app.get('/preview', createRequireSession(repository), (_request, response) =>
+      response.sendStatus(200),
+    );
+    const response = await request(app)
+      .get('/preview')
+      .set('Cookie', 'schoovanta_dev_preview_role=superuser');
 
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('DEV_PREVIEW_ROLE_INVALID');
@@ -218,7 +293,9 @@ describe('development preview authentication', () => {
     process.env.NODE_ENV = 'production';
     const repository = createRepository();
     const app = express();
-    app.get('/preview', createRequireSession(repository), (_request, response) => response.sendStatus(200));
+    app.get('/preview', createRequireSession(repository), (_request, response) =>
+      response.sendStatus(200),
+    );
     const response = await request(app).get('/preview');
     expect(response.status).toBe(401);
     expect(repository.findUserByEmail).not.toHaveBeenCalled();
@@ -227,7 +304,9 @@ describe('development preview authentication', () => {
   it('fails closed when the seeded demo principal is missing', async () => {
     const repository = createRepository();
     const app = express();
-    app.get('/preview', createRequireSession(repository), (_request, response) => response.sendStatus(200));
+    app.get('/preview', createRequireSession(repository), (_request, response) =>
+      response.sendStatus(200),
+    );
     const response = await request(app).get('/preview');
     expect(response.status).toBe(503);
     expect(response.body.error.code).toBe('DEV_PREVIEW_UNAVAILABLE');
@@ -258,14 +337,19 @@ describe('authentication middleware', () => {
   });
 });
 
-
 describe('tenant and permission guards', () => {
   it('allows a permission granted to the active school membership', async () => {
     const repository = createRepository();
     const app = express();
-    app.get('/test-guard', createRequireSession(repository), createRequireInstitution(repository), requirePermission('student.read'), (_request, response) => {
-      response.status(200).json({ allowed: true });
-    });
+    app.get(
+      '/test-guard',
+      createRequireSession(repository),
+      createRequireInstitution(repository),
+      requirePermission('student.read'),
+      (_request, response) => {
+        response.status(200).json({ allowed: true });
+      },
+    );
     const response = await request(app)
       .get('/test-guard')
       .set('Cookie', 'schoovanta_session=valid-session-token')
@@ -277,9 +361,15 @@ describe('tenant and permission guards', () => {
   it('denies a permission not granted to the active school membership', async () => {
     const repository = createRepository();
     const app = express();
-    app.get('/test-guard', createRequireSession(repository), createRequireInstitution(repository), requirePermission('payment.record'), (_request, response) => {
-      response.status(200).json({ allowed: true });
-    });
+    app.get(
+      '/test-guard',
+      createRequireSession(repository),
+      createRequireInstitution(repository),
+      requirePermission('payment.record'),
+      (_request, response) => {
+        response.status(200).json({ allowed: true });
+      },
+    );
     const response = await request(app)
       .get('/test-guard')
       .set('Cookie', 'schoovanta_session=valid-session-token')
@@ -291,9 +381,14 @@ describe('tenant and permission guards', () => {
   it('fails closed when an authenticated request has no institution context', async () => {
     const repository = createRepository();
     const app = express();
-    app.get('/test-guard', createRequireSession(repository), createRequireInstitution(repository), (_request, response) => {
-      response.status(200).json({ allowed: true });
-    });
+    app.get(
+      '/test-guard',
+      createRequireSession(repository),
+      createRequireInstitution(repository),
+      (_request, response) => {
+        response.status(200).json({ allowed: true });
+      },
+    );
     const response = await request(app)
       .get('/test-guard')
       .set('Cookie', 'schoovanta_session=valid-session-token');
@@ -306,10 +401,17 @@ describe('login rate limiter', () => {
   it('blocks repeated attempts by IP and email, then expires the bucket', async () => {
     const { createLoginRateLimiter } = await import('../src/modules/auth/rate-limit.js');
     let now = 1_000;
-    const limiter = createLoginRateLimiter({ maxPerIp: 10, maxPerIpAndEmail: 2, windowMs: 5_000, now: () => now });
+    const limiter = createLoginRateLimiter({
+      maxPerIp: 10,
+      maxPerIpAndEmail: 2,
+      windowMs: 5_000,
+      now: () => now,
+    });
     const app = express();
     app.use(express.json());
-    app.post('/login', limiter.middleware, (_request, response) => response.status(200).json({ ok: true }));
+    app.post('/login', limiter.middleware, (_request, response) =>
+      response.status(200).json({ ok: true }),
+    );
 
     const first = await request(app).post('/login').send({ email: 'owner@example.com' });
     const second = await request(app).post('/login').send({ email: 'owner@example.com' });
@@ -326,18 +428,23 @@ describe('login rate limiter', () => {
   });
 });
 
-
 describe('password reset lifecycle', () => {
   it('returns the same public response for known and unknown accounts', async () => {
     const repository = createRepository();
     const sent: Array<{ email: string; name: string; token: string }> = [];
-    const mailer = vi.fn(async (email: string, name: string, token: string) => { sent.push({ email, name, token }); });
+    const mailer = vi.fn(async (email: string, name: string, token: string) => {
+      sent.push({ email, name, token });
+    });
     const app = express();
     app.use(express.json());
     app.use('/auth', createAuthRouter(repository, mailer));
 
-    const known = await request(app).post('/auth/password-reset/request').send({ email: 'owner@example.com' });
-    const unknown = await request(app).post('/auth/password-reset/request').send({ email: 'missing@example.com' });
+    const known = await request(app)
+      .post('/auth/password-reset/request')
+      .send({ email: 'owner@example.com' });
+    const unknown = await request(app)
+      .post('/auth/password-reset/request')
+      .send({ email: 'missing@example.com' });
 
     expect(known.status).toBe(200);
     expect(unknown.status).toBe(200);
@@ -346,7 +453,11 @@ describe('password reset lifecycle', () => {
     expect(repository.createPasswordResetToken).toHaveBeenCalledOnce();
     expect(sent).toHaveLength(1);
     expect(sent[0].email).toBe('owner@example.com');
-    expect(repository.createPasswordResetToken).toHaveBeenCalledWith('user-1', expect.any(String), expect.any(Date));
+    expect(repository.createPasswordResetToken).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(String),
+      expect.any(Date),
+    );
     expect(known.text).not.toContain(sent[0].token);
   });
 
@@ -354,7 +465,13 @@ describe('password reset lifecycle', () => {
     const repository = createRepository();
     const app = express();
     app.use(express.json());
-    app.use('/auth', createAuthRouter(repository, vi.fn(async () => undefined)));
+    app.use(
+      '/auth',
+      createAuthRouter(
+        repository,
+        vi.fn(async () => undefined),
+      ),
+    );
 
     const response = await request(app).post('/auth/password-reset/confirm').send({
       token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
@@ -364,17 +481,29 @@ describe('password reset lifecycle', () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual({ passwordUpdated: true, sessionsRevoked: true });
     expect(response.headers['set-cookie'][0]).toContain('Max-Age=0');
-    expect(repository.completePasswordReset).toHaveBeenCalledWith('reset-1', 'user-1', expect.stringMatching(/^scrypt\$/), expect.any(Date));
+    expect(repository.completePasswordReset).toHaveBeenCalledWith(
+      'reset-1',
+      'user-1',
+      expect.stringMatching(/^scrypt\$/),
+      expect.any(Date),
+    );
   });
 
   it('rejects invalid, expired or already-used reset tokens', async () => {
     const repository = createRepository();
     const app = express();
     app.use(express.json());
-    app.use('/auth', createAuthRouter(repository, vi.fn(async () => undefined)));
+    app.use(
+      '/auth',
+      createAuthRouter(
+        repository,
+        vi.fn(async () => undefined),
+      ),
+    );
 
     const response = await request(app).post('/auth/password-reset/confirm').send({
-      token: 'invalid-reset-token-abcdefghijklmnopqrstuvwxyz123456-abcdefghijklmnopqrstuvwxyz123456',
+      token:
+        'invalid-reset-token-abcdefghijklmnopqrstuvwxyz123456-abcdefghijklmnopqrstuvwxyz123456',
       newPassword: 'A-new-strong-password-2026!',
     });
     expect(response.status).toBe(400);
@@ -386,9 +515,16 @@ describe('password reset lifecycle', () => {
     const repository = createRepository();
     const app = express();
     app.use(express.json());
-    app.use('/auth', createAuthRouter(repository, vi.fn(async () => undefined)));
+    app.use(
+      '/auth',
+      createAuthRouter(
+        repository,
+        vi.fn(async () => undefined),
+      ),
+    );
     const response = await request(app).post('/auth/password-reset/confirm').send({
-      token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456', newPassword: 'short',
+      token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
+      newPassword: 'short',
     });
     expect(response.status).toBe(400);
     expect(repository.findPasswordResetToken).not.toHaveBeenCalled();

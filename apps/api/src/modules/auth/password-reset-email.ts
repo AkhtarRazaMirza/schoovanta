@@ -1,10 +1,19 @@
 import { env } from '../../config/env.js';
 
 function escapeHtml(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
-export async function sendPasswordResetEmail(email: string, fullName: string, token: string): Promise<void> {
+export async function sendPasswordResetEmail(
+  email: string,
+  fullName: string,
+  token: string,
+): Promise<void> {
   const resetUrl = new URL('/reset-password', env.CLIENT_URL);
   resetUrl.searchParams.set('token', token);
 

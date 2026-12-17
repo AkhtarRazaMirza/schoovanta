@@ -38,12 +38,30 @@ export const importBatches = pgTable(
     createdAt: createdAtColumn(),
   },
   (t) => [
-    foreignKey({ columns: [t.institutionId], foreignColumns: [institutions.id], name: 'import_batch_institution_fk' }),
-    foreignKey({ columns: [t.institutionId, t.academicSessionId], foreignColumns: [academicSessions.institutionId, academicSessions.id], name: 'import_batch_session_tenant_fk' }),
-    foreignKey({ columns: [t.institutionId, t.uploadedByUserId], foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId], name: 'import_batch_uploader_membership_fk' }),
-    foreignKey({ columns: [t.institutionId, t.approvedByUserId], foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId], name: 'import_batch_approver_membership_fk' }),
+    foreignKey({
+      columns: [t.institutionId],
+      foreignColumns: [institutions.id],
+      name: 'import_batch_institution_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.academicSessionId],
+      foreignColumns: [academicSessions.institutionId, academicSessions.id],
+      name: 'import_batch_session_tenant_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.uploadedByUserId],
+      foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId],
+      name: 'import_batch_uploader_membership_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.approvedByUserId],
+      foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId],
+      name: 'import_batch_approver_membership_fk',
+    }),
     uniqueIndex('import_batch_tenant_id_unique').on(t.institutionId, t.id),
-    uniqueIndex('import_batch_source_checksum_unique').on(t.institutionId, t.sourceChecksum).where(sql`${t.sourceChecksum} IS NOT NULL`),
+    uniqueIndex('import_batch_source_checksum_unique')
+      .on(t.institutionId, t.sourceChecksum)
+      .where(sql`${t.sourceChecksum} IS NOT NULL`),
     index('import_batch_tenant_status_idx').on(t.institutionId, t.status),
     index('import_batch_tenant_session_idx').on(t.institutionId, t.academicSessionId),
     check('import_batch_total_rows_nonnegative', sql`${t.totalRows} >= 0`),

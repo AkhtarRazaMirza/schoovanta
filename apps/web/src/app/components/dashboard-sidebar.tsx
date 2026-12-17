@@ -59,13 +59,17 @@ export function DashboardSidebar({
           href="/dashboard"
           aria-label="Schoovanta workspace home"
         >
-<SchoovantaMark className="brand-mark" />
+          <SchoovantaMark className="brand-mark" />
           <span>Schoovanta</span>
         </Link>
-        {process.env.NEXT_PUBLIC_APP_ENV === 'development' && process.env.NEXT_PUBLIC_DEV_PREVIEW === 'true' ? (
+        {process.env.NEXT_PUBLIC_APP_ENV === 'development' &&
+        process.env.NEXT_PUBLIC_DEV_PREVIEW === 'true' ? (
           <div className="dev-preview-banner" role="status">
             <span aria-hidden="true">◈</span>
-            <span><strong>Development preview</strong><small>{user.fullName} · synthetic data</small></span>
+            <span>
+              <strong>Development preview</strong>
+              <small>{user.fullName} · synthetic data</small>
+            </span>
           </div>
         ) : null}
         <div className="workspace-switcher" aria-label={`Current school: ${institution.name}`}>

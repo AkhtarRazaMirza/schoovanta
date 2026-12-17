@@ -1,11 +1,4 @@
-import {
-  check,
-  foreignKey,
-  integer,
-  pgTable,
-  uniqueIndex,
-  varchar,
-} from 'drizzle-orm/pg-core';
+import { check, foreignKey, integer, pgTable, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createdAtColumn, institutionIdColumn } from '../common/columns.js';
 import { institutions } from '../tenant/institutions.js';

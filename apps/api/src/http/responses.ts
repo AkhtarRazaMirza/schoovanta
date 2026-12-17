@@ -1,6 +1,11 @@
 import type { Response } from 'express';
 
-export function sendSuccess(response: Response, data: unknown, status = 200, extraMeta: Record<string, unknown> = {}) {
+export function sendSuccess(
+  response: Response,
+  data: unknown,
+  status = 200,
+  extraMeta: Record<string, unknown> = {},
+) {
   response.status(status).json({
     data,
     meta: { requestId: response.locals.requestId, ...extraMeta },

@@ -26,7 +26,9 @@ export const teacherAssignments = pgTable(
     sectionsEnabled: boolean('sections_enabled').notNull(),
     startsOn: date('starts_on').notNull(),
     endsOn: date('ends_on'),
-    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
     createdAt: createdAtColumn(),
   },
   (t) => [

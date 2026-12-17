@@ -1,14 +1,11 @@
-import {
-  check,
-  date,
-  foreignKey,
-  integer,
-  pgTable,
-  uniqueIndex,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { check, date, foreignKey, integer, pgTable, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import { createdAtColumn, idColumn, institutionIdColumn, updatedAtColumn } from '../common/columns.js';
+import {
+  createdAtColumn,
+  idColumn,
+  institutionIdColumn,
+  updatedAtColumn,
+} from '../common/columns.js';
 import { feePlanVersionStatusEnum } from '../common/enums.js';
 import { institutions } from '../tenant/institutions.js';
 import { feePlans } from './fee-plans.js';

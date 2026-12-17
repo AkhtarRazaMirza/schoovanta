@@ -28,8 +28,12 @@ export const paymentRefunds = pgTable(
     amountPaise: integer('amount_paise').notNull(),
     currency: varchar('currency', { length: 3 }).default('INR').notNull(),
     status: refundStatusEnum('status').default('requested').notNull(),
-    requestedByUserId: uuid('requested_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
-    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    requestedByUserId: uuid('requested_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
     paidByUserId: uuid('paid_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
     financialEventId: uuid('financial_event_id'),
     reason: varchar('reason', { length: 1000 }).notNull(),
@@ -51,7 +55,11 @@ export const paymentRefunds = pgTable(
     }),
     foreignKey({
       columns: [t.institutionId, t.financialEventId, t.studentId],
-      foreignColumns: [financialEvents.institutionId, financialEvents.id, financialEvents.studentId],
+      foreignColumns: [
+        financialEvents.institutionId,
+        financialEvents.id,
+        financialEvents.studentId,
+      ],
       name: 'payment_refund_event_student_tenant_fk',
     }),
     uniqueIndex('payment_refund_event_unique').on(t.institutionId, t.financialEventId),

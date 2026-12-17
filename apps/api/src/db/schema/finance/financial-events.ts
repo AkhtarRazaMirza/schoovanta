@@ -36,8 +36,12 @@ export const financialEvents = pgTable(
     postedAt: timestamp('posted_at', { withTimezone: true }).defaultNow().notNull(),
     sourceResourceType: varchar('source_resource_type', { length: 80 }).notNull(),
     sourceResourceId: varchar('source_resource_id', { length: 128 }).notNull(),
-    actorUserId: uuid('actor_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
-    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
     reason: varchar('reason', { length: 1000 }),
     reference: varchar('reference', { length: 160 }),
     idempotencyKey: varchar('idempotency_key', { length: 128 }).notNull(),

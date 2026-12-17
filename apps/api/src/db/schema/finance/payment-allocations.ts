@@ -46,7 +46,11 @@ export const paymentAllocations = pgTable(
     }),
     foreignKey({
       columns: [t.institutionId, t.financialEventId, t.studentId],
-      foreignColumns: [financialEvents.institutionId, financialEvents.id, financialEvents.studentId],
+      foreignColumns: [
+        financialEvents.institutionId,
+        financialEvents.id,
+        financialEvents.studentId,
+      ],
       name: 'payment_allocation_event_student_tenant_fk',
     }),
     uniqueIndex('payment_allocation_tenant_id_unique').on(t.institutionId, t.id),

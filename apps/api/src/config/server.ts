@@ -79,13 +79,20 @@ export function createServer(): Express {
       return;
     }
     const failure = error as { type?: string; status?: number };
-    const status = failure.type === 'entity.parse.failed' ? 400 : failure.status === 413 ? 413 : 500;
-    const code = status === 400 ? 'MALFORMED_JSON' : status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INTERNAL_SERVER_ERROR';
-    const message = status === 400
-      ? 'The request body contains invalid JSON.'
-      : status === 413
-        ? 'The request payload is too large.'
-        : 'An unexpected error occurred.';
+    const status =
+      failure.type === 'entity.parse.failed' ? 400 : failure.status === 413 ? 413 : 500;
+    const code =
+      status === 400
+        ? 'MALFORMED_JSON'
+        : status === 413
+          ? 'PAYLOAD_TOO_LARGE'
+          : 'INTERNAL_SERVER_ERROR';
+    const message =
+      status === 400
+        ? 'The request body contains invalid JSON.'
+        : status === 413
+          ? 'The request payload is too large.'
+          : 'An unexpected error occurred.';
     sendError(response, status, code, message);
   };
   app.use(errorHandler);

@@ -9,7 +9,10 @@ describe('API server', () => {
     const response = await request(app).get('/api/v1/health');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ data: { status: 'ok' }, meta: { requestId: response.headers['x-request-id'] } });
+    expect(response.body).toEqual({
+      data: { status: 'ok' },
+      meta: { requestId: response.headers['x-request-id'] },
+    });
     expect(response.headers['x-request-id']).toBeTruthy();
   });
 

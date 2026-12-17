@@ -29,7 +29,10 @@ export const authRepository: AuthRepository = {
     return user;
   },
 
-  async findInstitutionContext(userId, institutionSlug): Promise<InstitutionAuthContext | undefined> {
+  async findInstitutionContext(
+    userId,
+    institutionSlug,
+  ): Promise<InstitutionAuthContext | undefined> {
     const [membership] = await db
       .select({
         institutionId: institutions.id,
@@ -75,7 +78,12 @@ export const authRepository: AuthRepository = {
       .select({ code: schoolPermissions.code })
       .from(schoolRolePermissions)
       .innerJoin(schoolPermissions, eq(schoolPermissions.id, schoolRolePermissions.permissionId))
-      .where(inArray(schoolRolePermissions.role, roles as typeof schoolRolePermissions.$inferSelect.role[]));
+      .where(
+        inArray(
+          schoolRolePermissions.role,
+          roles as (typeof schoolRolePermissions.$inferSelect.role)[],
+        ),
+      );
 
     return {
       id: membership.institutionId,
@@ -129,7 +137,10 @@ export const authRepository: AuthRepository = {
   },
 
   async revokeSession(sessionId, revokedAt) {
-    await db.update(sessions).set({ revokedAt }).where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+    await db
+      .update(sessions)
+      .set({ revokedAt })
+      .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
   },
 
   async createPasswordResetToken(userId, tokenHash, expiresAt) {
@@ -147,12 +158,14 @@ export const authRepository: AuthRepository = {
       .select({ id: passwordResetTokens.id, userId: passwordResetTokens.userId })
       .from(passwordResetTokens)
       .innerJoin(users, eq(users.id, passwordResetTokens.userId))
-      .where(and(
-        eq(passwordResetTokens.tokenHash, tokenHash),
-        isNull(passwordResetTokens.usedAt),
-        gt(passwordResetTokens.expiresAt, new Date()),
-        eq(users.isActive, true),
-      ))
+      .where(
+        and(
+          eq(passwordResetTokens.tokenHash, tokenHash),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, new Date()),
+          eq(users.isActive, true),
+        ),
+      )
       .limit(1);
     return token;
   },
@@ -162,12 +175,14 @@ export const authRepository: AuthRepository = {
       const [token] = await transaction
         .select({ id: passwordResetTokens.id })
         .from(passwordResetTokens)
-        .where(and(
-          eq(passwordResetTokens.id, tokenId),
-          eq(passwordResetTokens.userId, userId),
-          isNull(passwordResetTokens.usedAt),
-          gt(passwordResetTokens.expiresAt, usedAt),
-        ))
+        .where(
+          and(
+            eq(passwordResetTokens.id, tokenId),
+            eq(passwordResetTokens.userId, userId),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, usedAt),
+          ),
+        )
         .for('update')
         .limit(1);
       if (!token) return false;
@@ -188,16 +203,23 @@ export const authRepository: AuthRepository = {
       const memberships = await transaction
         .select({ institutionId: institutionMemberships.institutionId })
         .from(institutionMemberships)
-        .where(and(eq(institutionMemberships.userId, userId), eq(institutionMemberships.status, 'active')));
+        .where(
+          and(
+            eq(institutionMemberships.userId, userId),
+            eq(institutionMemberships.status, 'active'),
+          ),
+        );
       if (memberships.length > 0) {
-        await transaction.insert(auditEvents).values(memberships.map(({ institutionId }) => ({
-          institutionId,
-          actorUserId: userId,
-          action: 'auth.password_reset',
-          resourceType: 'user',
-          resourceId: userId,
-          metadata: { sessionRevocation: 'all_active_sessions' },
-        })));
+        await transaction.insert(auditEvents).values(
+          memberships.map(({ institutionId }) => ({
+            institutionId,
+            actorUserId: userId,
+            action: 'auth.password_reset',
+            resourceType: 'user',
+            resourceId: userId,
+            metadata: { sessionRevocation: 'all_active_sessions' },
+          })),
+        );
       }
       return true;
     });

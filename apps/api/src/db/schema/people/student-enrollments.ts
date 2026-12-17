@@ -56,7 +56,12 @@ export const studentEnrollments = pgTable(
       t.studentId,
     ),
     index('student_enrolment_roster_idx').on(t.institutionId, t.classOfferingId, t.status),
-    index('student_enrolment_session_roster_idx').on(t.institutionId, t.academicSessionId, t.status, t.studentId),
+    index('student_enrolment_session_roster_idx').on(
+      t.institutionId,
+      t.academicSessionId,
+      t.status,
+      t.studentId,
+    ),
     check(
       'student_enrolment_date_range_check',
       sql`${t.endsOn} IS NULL OR ${t.endsOn} >= ${t.startsOn}`,

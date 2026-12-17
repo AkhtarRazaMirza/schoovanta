@@ -22,11 +22,13 @@ const DEV_PREVIEW_ACCOUNTS: Record<string, { email: string; label: string }> = {
 
 function isDevelopmentPreviewEnabled() {
   // NODE_ENV is an additional hard stop: production builds can never bypass auth.
-  return env.APP_ENV === 'development'
-    && env.DEV_AUTH_BYPASS
-    && env.NEXT_PUBLIC_APP_ENV === 'development'
-    && env.NEXT_PUBLIC_DEV_PREVIEW
-    && process.env.NODE_ENV === 'development';
+  return (
+    env.APP_ENV === 'development' &&
+    env.DEV_AUTH_BYPASS &&
+    env.NEXT_PUBLIC_APP_ENV === 'development' &&
+    env.NEXT_PUBLIC_DEV_PREVIEW &&
+    process.env.NODE_ENV === 'development'
+  );
 }
 
 function readCookie(request: Request, name: string): string | undefined {
@@ -46,12 +48,22 @@ export function createRequireSession(repository: AuthRepository = authRepository
         const selectedRole = readCookie(request, DEV_PREVIEW_ROLE_COOKIE) ?? 'principal';
         const selectedAccount = DEV_PREVIEW_ACCOUNTS[selectedRole];
         if (!selectedAccount) {
-          sendError(response, 400, 'DEV_PREVIEW_ROLE_INVALID', 'Choose a valid development preview role from the sign-in page.');
+          sendError(
+            response,
+            400,
+            'DEV_PREVIEW_ROLE_INVALID',
+            'Choose a valid development preview role from the sign-in page.',
+          );
           return;
         }
         const demoUser = await repository.findUserByEmail(selectedAccount.email);
         if (!demoUser || !demoUser.isActive) {
-          sendError(response, 503, 'DEV_PREVIEW_UNAVAILABLE', 'The selected demo account is unavailable. Seed the local demo school first.');
+          sendError(
+            response,
+            503,
+            'DEV_PREVIEW_UNAVAILABLE',
+            'The selected demo account is unavailable. Seed the local demo school first.',
+          );
           return;
         }
         (request as AuthenticatedRequest).auth = {
@@ -93,12 +105,22 @@ export function createRequireInstitution(repository: AuthRepository = authReposi
         return;
       }
       if (!institutionSlug) {
-        sendError(response, 400, 'INSTITUTION_CONTEXT_REQUIRED', 'Select a school workspace to continue.');
+        sendError(
+          response,
+          400,
+          'INSTITUTION_CONTEXT_REQUIRED',
+          'Select a school workspace to continue.',
+        );
         return;
       }
       const institution = await repository.findInstitutionContext(auth.user.id, institutionSlug);
       if (!institution) {
-        sendError(response, 403, 'INSTITUTION_ACCESS_DENIED', 'You do not have active access to this school.');
+        sendError(
+          response,
+          403,
+          'INSTITUTION_ACCESS_DENIED',
+          'You do not have active access to this school.',
+        );
         return;
       }
       auth.institution = institution;

@@ -1,12 +1,4 @@
-import {
-  check,
-  date,
-  foreignKey,
-  index,
-  pgTable,
-  uniqueIndex,
-  varchar,
-} from 'drizzle-orm/pg-core';
+import { check, date, foreignKey, index, pgTable, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createdAtColumn, idColumn, institutionIdColumn } from '../common/columns.js';
 import { financialPeriodStatusEnum } from '../common/enums.js';
@@ -32,7 +24,12 @@ export const financialPeriods = pgTable(
     }),
     uniqueIndex('financial_period_code_unique').on(t.institutionId, t.code),
     uniqueIndex('financial_period_tenant_id_unique').on(t.institutionId, t.id),
-    index('financial_period_open_date_lookup_idx').on(t.institutionId, t.status, t.startsOn, t.endsOn),
+    index('financial_period_open_date_lookup_idx').on(
+      t.institutionId,
+      t.status,
+      t.startsOn,
+      t.endsOn,
+    ),
     check('financial_period_date_range_check', sql`${t.endsOn} >= ${t.startsOn}`),
   ],
 );

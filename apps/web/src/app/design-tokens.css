@@ -61,20 +61,51 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-::selection { background: rgb(214 160 120 / 38%); color: #fff; }
+::selection {
+  background: rgb(214 160 120 / 38%);
+  color: #fff;
+}
 :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 3px;
 }
-:where(button, input, select, textarea) { font: inherit; }
-:where(button, .primary-action, .secondary-button, .sign-in-button, .hero-primary, .nav-cta) { min-height: 44px; }
-:where(input, select, textarea) { accent-color: var(--color-accent); }
-:where(input, select, textarea)::placeholder { color: var(--color-text-subtle); opacity: 1; }
-:where(button, input, select, textarea):disabled { cursor: not-allowed; opacity: .62; }
-:where(.overview-card, .student-table-card, .student-form-card, .feature-card) { border-radius: var(--radius-card); }
-:where(.student-identity small, .student-class, .student-date, .fee-muted, .fee-note) { line-height: 1.5; }
-.tabular-nums, .currency-value, [data-numeric='true'] { font-variant-numeric: tabular-nums lining-nums; }
+:where(button, input, select, textarea) {
+  font: inherit;
+}
+:where(button, .primary-action, .secondary-button, .sign-in-button, .hero-primary, .nav-cta) {
+  min-height: 44px;
+}
+:where(input, select, textarea) {
+  accent-color: var(--color-accent);
+}
+:where(input, select, textarea)::placeholder {
+  color: var(--color-text-subtle);
+  opacity: 1;
+}
+:where(button, input, select, textarea):disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+:where(.overview-card, .student-table-card, .student-form-card, .feature-card) {
+  border-radius: var(--radius-card);
+}
+:where(.student-identity small, .student-class, .student-date, .fee-muted, .fee-note) {
+  line-height: 1.5;
+}
+.tabular-nums,
+.currency-value,
+[data-numeric='true'] {
+  font-variant-numeric: tabular-nums lining-nums;
+}
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

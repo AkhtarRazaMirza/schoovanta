@@ -1,10 +1,4 @@
-import {
-  foreignKey,
-  pgTable,
-  timestamp,
-  uniqueIndex,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { foreignKey, pgTable, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, institutionIdColumn } from '../common/columns.js';
 import { institutions } from '../tenant/institutions.js';
 import { students } from '../people/students.js';
@@ -22,9 +16,11 @@ export const feeAssignments = pgTable(
     studentEnrollmentId: uuid('student_enrollment_id'),
     academicSessionId: uuid('academic_session_id').notNull(),
     feePlanVersionId: uuid('fee_plan_version_id').notNull(),
-    assignedByUserId: uuid('assigned_by_user_id').notNull().references(() => users.id, {
-      onDelete: 'restrict',
-    }),
+    assignedByUserId: uuid('assigned_by_user_id')
+      .notNull()
+      .references(() => users.id, {
+        onDelete: 'restrict',
+      }),
     assignedAt: timestamp('assigned_at', { withTimezone: true }).defaultNow().notNull(),
     createdAt: createdAtColumn(),
   },

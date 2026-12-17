@@ -125,7 +125,14 @@ export const studentPlacements = pgTable(
       .on(t.institutionId, t.studentId, t.academicSessionId)
       .where(isNull(t.endsOn)),
     index('student_placement_history_idx').on(t.institutionId, t.studentId, t.startsOn),
-    index('student_placement_attendance_lookup_idx').on(t.institutionId, t.classOfferingId, t.academicSessionId, t.sectionOfferingId, t.startsOn, t.endsOn),
+    index('student_placement_attendance_lookup_idx').on(
+      t.institutionId,
+      t.classOfferingId,
+      t.academicSessionId,
+      t.sectionOfferingId,
+      t.startsOn,
+      t.endsOn,
+    ),
     check(
       'student_placement_date_range_check',
       sql`${t.endsOn} IS NULL OR ${t.endsOn} >= ${t.startsOn}`,

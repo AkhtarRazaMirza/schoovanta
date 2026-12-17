@@ -58,7 +58,11 @@ export const feeRecords = pgTable(
     }),
     foreignKey({
       columns: [t.institutionId, t.financialEventId, t.studentId],
-      foreignColumns: [financialEvents.institutionId, financialEvents.id, financialEvents.studentId],
+      foreignColumns: [
+        financialEvents.institutionId,
+        financialEvents.id,
+        financialEvents.studentId,
+      ],
       name: 'fee_record_event_student_tenant_fk',
     }),
     foreignKey({
@@ -105,7 +109,12 @@ export const feeRecords = pgTable(
     uniqueIndex('fee_record_tenant_id_unique').on(t.institutionId, t.id),
     uniqueIndex('fee_record_tenant_id_student_unique').on(t.institutionId, t.id, t.studentId),
     uniqueIndex('fee_record_financial_event_unique').on(t.institutionId, t.financialEventId),
-    index('fee_record_student_due_date_idx').on(t.institutionId, t.studentId, t.dueDate, t.createdAt),
+    index('fee_record_student_due_date_idx').on(
+      t.institutionId,
+      t.studentId,
+      t.dueDate,
+      t.createdAt,
+    ),
     uniqueIndex('fee_record_assignment_plan_item_unique')
       .on(t.institutionId, t.feeAssignmentId, t.feePlanItemId)
       .where(sql`${t.feeAssignmentId} IS NOT NULL`),

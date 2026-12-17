@@ -30,7 +30,9 @@ export const feePayments = pgTable(
     academicSessionId: uuid('academic_session_id').notNull(),
     status: feePaymentStatusEnum('status').default('posted').notNull(),
     financialEventId: uuid('financial_event_id'),
-    verifiedByUserId: uuid('verified_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    verifiedByUserId: uuid('verified_by_user_id').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     paymentMethodId: uuid('payment_method_id').notNull(),
     amountPaise: integer('amount_paise').notNull(),
@@ -64,7 +66,11 @@ export const feePayments = pgTable(
     }),
     foreignKey({
       columns: [t.institutionId, t.financialEventId, t.studentId],
-      foreignColumns: [financialEvents.institutionId, financialEvents.id, financialEvents.studentId],
+      foreignColumns: [
+        financialEvents.institutionId,
+        financialEvents.id,
+        financialEvents.studentId,
+      ],
       name: 'fee_payment_event_student_tenant_fk',
     }),
     foreignKey({
@@ -84,7 +90,12 @@ export const feePayments = pgTable(
       .where(sql`"financial_event_id" IS NOT NULL`),
     uniqueIndex('fee_payment_tenant_id_student_unique').on(t.institutionId, t.id, t.studentId),
     index('fee_payment_student_date_idx').on(t.institutionId, t.studentId, t.paidOn),
-    index('fee_payment_reconciliation_daily_idx').on(t.institutionId, t.paidOn, t.paymentMethodId, t.status),
+    index('fee_payment_reconciliation_daily_idx').on(
+      t.institutionId,
+      t.paidOn,
+      t.paymentMethodId,
+      t.status,
+    ),
     check('fee_payment_amount_positive', sql`${t.amountPaise} > 0`),
     check(
       'fee_payment_posted_event_check',

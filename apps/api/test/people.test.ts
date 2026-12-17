@@ -12,13 +12,17 @@ describe('student and guardian API access controls', () => {
   });
 
   it('requires authentication before admitting a student', async () => {
-    const response = await request(app).post('/api/v1/people/students').send({ fullName: 'Test Student' });
+    const response = await request(app)
+      .post('/api/v1/people/students')
+      .send({ fullName: 'Test Student' });
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });
 
   it('requires authentication before reading guardian contacts', async () => {
-    const response = await request(app).get('/api/v1/people/students/11111111-1111-4111-8111-111111111111/guardians');
+    const response = await request(app).get(
+      '/api/v1/people/students/11111111-1111-4111-8111-111111111111/guardians',
+    );
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });

@@ -23,8 +23,16 @@ export const staff = pgTable(
     updatedAt: updatedAtColumn(),
   },
   (t) => [
-    foreignKey({ columns: [t.institutionId], foreignColumns: [institutions.id], name: 'staff_institution_fk' }),
-    foreignKey({ columns: [t.institutionId, t.userId], foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId], name: 'staff_user_membership_tenant_fk' }),
+    foreignKey({
+      columns: [t.institutionId],
+      foreignColumns: [institutions.id],
+      name: 'staff_institution_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.userId],
+      foreignColumns: [institutionMemberships.institutionId, institutionMemberships.userId],
+      name: 'staff_user_membership_tenant_fk',
+    }),
     uniqueIndex('staff_tenant_id_unique').on(t.institutionId, t.id),
     uniqueIndex('staff_user_tenant_unique').on(t.institutionId, t.userId),
   ],

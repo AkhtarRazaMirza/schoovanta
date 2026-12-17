@@ -66,7 +66,6 @@ export const importBatchStatusEnum = pgEnum('import_batch_status', [
 ]);
 export const feeRecordStatusEnum = pgEnum('fee_record_status', ['due', 'partially_paid', 'paid']);
 
-
 export const financialEventTypeEnum = pgEnum('financial_event_type', [
   'charge_posted',
   'concession_posted',
@@ -96,10 +95,7 @@ export const refundStatusEnum = pgEnum('refund_status', [
   'cancelled',
 ]);
 export const receiptStatusEnum = pgEnum('receipt_status', ['issued', 'void']);
-export const financialPeriodStatusEnum = pgEnum('financial_period_status', [
-  'open',
-  'closed',
-]);
+export const financialPeriodStatusEnum = pgEnum('financial_period_status', ['open', 'closed']);
 
 export const feePlanVersionStatusEnum = pgEnum('fee_plan_version_status', [
   'draft',

@@ -41,9 +41,15 @@ const clientOriginSchema = z.string().refine(
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   APP_ENV: z.enum(['development', 'production']).default('development'),
-  DEV_AUTH_BYPASS: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  DEV_AUTH_BYPASS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   NEXT_PUBLIC_APP_ENV: z.enum(['development', 'production']).default('development'),
-  NEXT_PUBLIC_DEV_PREVIEW: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  NEXT_PUBLIC_DEV_PREVIEW: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   PORT: z.coerce.number().int().min(1).max(65535),
   CLIENT_URL: clientOriginSchema,
   DATABASE_URL: postgresUrlSchema,
@@ -54,8 +60,13 @@ export const env = envSchema.parse(process.env);
 if (env.APP_ENV !== 'development' && (env.DEV_AUTH_BYPASS || env.NEXT_PUBLIC_DEV_PREVIEW)) {
   throw new Error('Development preview flags cannot be enabled when APP_ENV is not development.');
 }
-if (env.NEXT_PUBLIC_APP_ENV !== 'development' && (env.DEV_AUTH_BYPASS || env.NEXT_PUBLIC_DEV_PREVIEW)) {
-  throw new Error('Development preview flags cannot be enabled when NEXT_PUBLIC_APP_ENV is not development.');
+if (
+  env.NEXT_PUBLIC_APP_ENV !== 'development' &&
+  (env.DEV_AUTH_BYPASS || env.NEXT_PUBLIC_DEV_PREVIEW)
+) {
+  throw new Error(
+    'Development preview flags cannot be enabled when NEXT_PUBLIC_APP_ENV is not development.',
+  );
 }
 if (env.NODE_ENV === 'production' && (env.DEV_AUTH_BYPASS || env.NEXT_PUBLIC_DEV_PREVIEW)) {
   throw new Error('Development preview flags cannot be enabled when NODE_ENV=production.');

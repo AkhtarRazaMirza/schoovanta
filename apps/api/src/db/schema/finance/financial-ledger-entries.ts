@@ -32,7 +32,9 @@ export const financialLedgerEntries = pgTable(
     currency: varchar('currency', { length: 3 }).notNull(),
     amountPaise: integer('amount_paise').notNull(),
     direction: financialLedgerDirectionEnum('direction').notNull(),
-    actorUserId: uuid('actor_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+    actorUserId: uuid('actor_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
     createdAt: createdAtColumn(),
   },
   (t) => [

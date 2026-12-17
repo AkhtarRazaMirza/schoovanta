@@ -1,6 +1,11 @@
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
 
-function deriveKey(password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }): Promise<Buffer> {
+function deriveKey(
+  password: string,
+  salt: Buffer,
+  length: number,
+  options: { N: number; r: number; p: number; maxmem: number },
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     scryptCallback(password, salt, length, options, (error, key) => {
       if (error) reject(error);
@@ -28,7 +33,8 @@ export async function hashPassword(password: string): Promise<string> {
 export async function verifyPassword(password: string, encoded: string | null): Promise<boolean> {
   if (!encoded) return false;
 
-  const [algorithm, cost, blockSize, parallelization, saltText, keyText, extra] = encoded.split('$');
+  const [algorithm, cost, blockSize, parallelization, saltText, keyText, extra] =
+    encoded.split('$');
   if (
     algorithm !== 'scrypt' ||
     !cost ||
@@ -37,12 +43,24 @@ export async function verifyPassword(password: string, encoded: string | null): 
     !saltText ||
     !keyText ||
     extra !== undefined
-  ) return false;
+  )
+    return false;
 
   const n = Number(cost);
   const r = Number(blockSize);
   const p = Number(parallelization);
-  if (!Number.isSafeInteger(n) || n < 16384 || n > 131072 || !Number.isSafeInteger(r) || r < 1 || r > 16 || !Number.isSafeInteger(p) || p < 1 || p > 4) return false;
+  if (
+    !Number.isSafeInteger(n) ||
+    n < 16384 ||
+    n > 131072 ||
+    !Number.isSafeInteger(r) ||
+    r < 1 ||
+    r > 16 ||
+    !Number.isSafeInteger(p) ||
+    p < 1 ||
+    p > 4
+  )
+    return false;
 
   try {
     const salt = Buffer.from(saltText, 'base64url');

@@ -14,7 +14,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let saved: string | null = null;
-    try { saved = window.localStorage.getItem(STORAGE_KEY); } catch {
+    try {
+      saved = window.localStorage.getItem(STORAGE_KEY);
+    } catch {
       // The default light theme remains usable when storage is unavailable.
     }
     void Promise.resolve().then(() => {
@@ -27,11 +29,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
     if (ready) {
-      try { window.localStorage.setItem(STORAGE_KEY, theme); } catch { /* Session-only preference. */ }
+      try {
+        window.localStorage.setItem(STORAGE_KEY, theme);
+      } catch {
+        /* Session-only preference. */
+      }
     }
   }, [theme, ready]);
 
-  const toggleTheme = useCallback(() => setTheme((current) => current === 'light' ? 'dark' : 'light'), []);
+  const toggleTheme = useCallback(
+    () => setTheme((current) => (current === 'light' ? 'dark' : 'light')),
+    [],
+  );
   const value = useMemo(() => ({ theme, toggleTheme }), [theme, toggleTheme]);
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

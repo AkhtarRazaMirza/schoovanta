@@ -193,12 +193,8 @@
           "name": "sessions_user_id_users_id_fk",
           "tableFrom": "sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -345,12 +341,8 @@
           "name": "institution_settings_institution_id_institutions_id_fk",
           "tableFrom": "institution_settings",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -482,12 +474,8 @@
           "name": "institution_memberships_user_id_users_id_fk",
           "tableFrom": "institution_memberships",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -495,12 +483,8 @@
           "name": "membership_institution_fk",
           "tableFrom": "institution_memberships",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -604,12 +588,8 @@
           "name": "membership_role_institution_fk",
           "tableFrom": "membership_roles",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -617,14 +597,8 @@
           "name": "membership_role_membership_tenant_fk",
           "tableFrom": "membership_roles",
           "tableTo": "institution_memberships",
-          "columnsFrom": [
-            "institution_id",
-            "membership_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "membership_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -762,12 +736,8 @@
           "name": "school_role_permissions_permission_id_school_permissions_id_fk",
           "tableFrom": "school_role_permissions",
           "tableTo": "school_permissions",
-          "columnsFrom": [
-            "permission_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["permission_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -844,12 +814,8 @@
           "name": "platform_role_assignments_user_id_users_id_fk",
           "tableFrom": "platform_role_assignments",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -857,12 +823,8 @@
           "name": "platform_role_assignments_assigned_by_user_id_users_id_fk",
           "tableFrom": "platform_role_assignments",
           "tableTo": "users",
-          "columnsFrom": [
-            "assigned_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["assigned_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -988,12 +950,8 @@
           "name": "platform_role_permissions_permission_id_platform_permissions_id_fk",
           "tableFrom": "platform_role_permissions",
           "tableTo": "platform_permissions",
-          "columnsFrom": [
-            "permission_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["permission_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -1124,12 +1082,8 @@
           "name": "platform_audit_events_actor_user_id_users_id_fk",
           "tableFrom": "platform_audit_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1137,12 +1091,8 @@
           "name": "platform_audit_institution_fk",
           "tableFrom": "platform_audit_events",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1150,14 +1100,8 @@
           "name": "platform_audit_support_grant_tenant_fk",
           "tableFrom": "platform_audit_events",
           "tableTo": "support_access_grants",
-          "columnsFrom": [
-            "institution_id",
-            "support_access_grant_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "support_access_grant_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1348,12 +1292,8 @@
           "name": "support_access_grants_requested_by_user_id_users_id_fk",
           "tableFrom": "support_access_grants",
           "tableTo": "users",
-          "columnsFrom": [
-            "requested_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requested_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1361,12 +1301,8 @@
           "name": "support_access_grants_recipient_user_id_users_id_fk",
           "tableFrom": "support_access_grants",
           "tableTo": "users",
-          "columnsFrom": [
-            "recipient_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1374,12 +1310,8 @@
           "name": "support_access_grants_approved_by_owner_user_id_users_id_fk",
           "tableFrom": "support_access_grants",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1387,12 +1319,8 @@
           "name": "support_grant_institution_fk",
           "tableFrom": "support_access_grants",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1555,12 +1483,8 @@
           "name": "support_grant_resource_institution_fk",
           "tableFrom": "support_access_grant_resources",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1568,14 +1492,8 @@
           "name": "support_grant_resource_grant_tenant_fk",
           "tableFrom": "support_access_grant_resources",
           "tableTo": "support_access_grants",
-          "columnsFrom": [
-            "institution_id",
-            "support_access_grant_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "support_access_grant_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1744,12 +1662,8 @@
           "name": "support_access_action_approvals_requested_by_user_id_users_id_fk",
           "tableFrom": "support_access_action_approvals",
           "tableTo": "users",
-          "columnsFrom": [
-            "requested_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requested_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1757,12 +1671,8 @@
           "name": "support_access_action_approvals_approved_by_owner_user_id_users_id_fk",
           "tableFrom": "support_access_action_approvals",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_owner_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1770,12 +1680,8 @@
           "name": "support_access_action_approvals_consumed_by_user_id_users_id_fk",
           "tableFrom": "support_access_action_approvals",
           "tableTo": "users",
-          "columnsFrom": [
-            "consumed_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["consumed_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1783,12 +1689,8 @@
           "name": "support_action_approval_institution_fk",
           "tableFrom": "support_access_action_approvals",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1931,12 +1833,8 @@
           "name": "academic_session_institution_fk",
           "tableFrom": "academic_sessions",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2045,12 +1943,8 @@
           "name": "school_class_institution_fk",
           "tableFrom": "school_classes",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2224,12 +2118,8 @@
           "name": "class_offering_institution_fk",
           "tableFrom": "class_offerings",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2237,14 +2127,8 @@
           "name": "class_offering_class_tenant_fk",
           "tableFrom": "class_offerings",
           "tableTo": "school_classes",
-          "columnsFrom": [
-            "institution_id",
-            "school_class_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "school_class_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2252,14 +2136,8 @@
           "name": "class_offering_session_tenant_fk",
           "tableFrom": "class_offerings",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2368,12 +2246,8 @@
           "name": "section_institution_fk",
           "tableFrom": "sections",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2381,14 +2255,8 @@
           "name": "section_class_tenant_fk",
           "tableFrom": "sections",
           "tableTo": "school_classes",
-          "columnsFrom": [
-            "institution_id",
-            "school_class_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "school_class_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2648,12 +2516,8 @@
           "name": "section_offering_institution_fk",
           "tableFrom": "section_offerings",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2661,16 +2525,8 @@
           "name": "section_offering_section_mode_fk",
           "tableFrom": "section_offerings",
           "tableTo": "class_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "class_offering_id",
-            "sections_enabled"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "sections_enabled"
-          ],
+          "columnsFrom": ["institution_id", "class_offering_id", "sections_enabled"],
+          "columnsTo": ["institution_id", "id", "sections_enabled"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2684,12 +2540,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2697,16 +2548,8 @@
           "name": "section_offering_section_class_tenant_fk",
           "tableFrom": "section_offerings",
           "tableTo": "sections",
-          "columnsFrom": [
-            "institution_id",
-            "section_id",
-            "school_class_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id"
-          ],
+          "columnsFrom": ["institution_id", "section_id", "school_class_id"],
+          "columnsTo": ["institution_id", "id", "school_class_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2714,14 +2557,8 @@
           "name": "section_offering_class_tenant_fk",
           "tableFrom": "section_offerings",
           "tableTo": "school_classes",
-          "columnsFrom": [
-            "institution_id",
-            "school_class_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "school_class_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2729,14 +2566,8 @@
           "name": "section_offering_session_tenant_fk",
           "tableFrom": "section_offerings",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2865,12 +2696,8 @@
           "name": "student_institution_fk",
           "tableFrom": "students",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3065,12 +2892,8 @@
           "name": "student_enrollments_created_by_user_id_users_id_fk",
           "tableFrom": "student_enrollments",
           "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["created_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -3078,12 +2901,8 @@
           "name": "student_enrolment_institution_fk",
           "tableFrom": "student_enrollments",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3091,14 +2910,8 @@
           "name": "student_enrolment_student_tenant_fk",
           "tableFrom": "student_enrollments",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3112,12 +2925,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3455,12 +3263,8 @@
           "name": "student_placements_approved_by_user_id_users_id_fk",
           "tableFrom": "student_placements",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -3468,12 +3272,8 @@
           "name": "student_placement_institution_fk",
           "tableFrom": "student_placements",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3481,16 +3281,8 @@
           "name": "student_placement_enrolment_student_fk",
           "tableFrom": "student_placements",
           "tableTo": "student_enrollments",
-          "columnsFrom": [
-            "institution_id",
-            "student_enrollment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "student_enrollment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3498,14 +3290,8 @@
           "name": "student_placement_student_tenant_fk",
           "tableFrom": "student_placements",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3513,16 +3299,8 @@
           "name": "student_placement_section_mode_fk",
           "tableFrom": "student_placements",
           "tableTo": "class_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "class_offering_id",
-            "sections_enabled"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "sections_enabled"
-          ],
+          "columnsFrom": ["institution_id", "class_offering_id", "sections_enabled"],
+          "columnsTo": ["institution_id", "id", "sections_enabled"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3536,12 +3314,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3555,12 +3328,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3751,12 +3519,8 @@
           "name": "section_transfer_requests_requested_by_user_id_users_id_fk",
           "tableFrom": "section_transfer_requests",
           "tableTo": "users",
-          "columnsFrom": [
-            "requested_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requested_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -3764,12 +3528,8 @@
           "name": "section_transfer_requests_decision_by_user_id_users_id_fk",
           "tableFrom": "section_transfer_requests",
           "tableTo": "users",
-          "columnsFrom": [
-            "decision_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["decision_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -3777,12 +3537,8 @@
           "name": "section_transfer_institution_fk",
           "tableFrom": "section_transfer_requests",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3790,14 +3546,8 @@
           "name": "section_transfer_student_tenant_fk",
           "tableFrom": "section_transfer_requests",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3974,12 +3724,8 @@
           "name": "guardian_contact_institution_fk",
           "tableFrom": "guardian_contacts",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4107,12 +3853,8 @@
           "name": "guardian_relationships_verified_by_user_id_users_id_fk",
           "tableFrom": "guardian_relationships",
           "tableTo": "users",
-          "columnsFrom": [
-            "verified_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["verified_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4120,12 +3862,8 @@
           "name": "guardian_relationship_institution_fk",
           "tableFrom": "guardian_relationships",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4133,14 +3871,8 @@
           "name": "guardian_relationship_student_tenant_fk",
           "tableFrom": "guardian_relationships",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4148,14 +3880,8 @@
           "name": "guardian_relationship_contact_tenant_fk",
           "tableFrom": "guardian_relationships",
           "tableTo": "guardian_contacts",
-          "columnsFrom": [
-            "institution_id",
-            "guardian_contact_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "guardian_contact_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4284,12 +4010,8 @@
           "name": "staff_user_id_users_id_fk",
           "tableFrom": "staff",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -4297,12 +4019,8 @@
           "name": "staff_institution_fk",
           "tableFrom": "staff",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4435,12 +4153,8 @@
           "name": "teacher_assignment_institution_fk",
           "tableFrom": "teacher_assignments",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4448,14 +4162,8 @@
           "name": "teacher_assignment_staff_tenant_fk",
           "tableFrom": "teacher_assignments",
           "tableTo": "staff",
-          "columnsFrom": [
-            "institution_id",
-            "staff_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "staff_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4463,16 +4171,8 @@
           "name": "teacher_assignment_section_mode_fk",
           "tableFrom": "teacher_assignments",
           "tableTo": "class_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "class_offering_id",
-            "sections_enabled"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "sections_enabled"
-          ],
+          "columnsFrom": ["institution_id", "class_offering_id", "sections_enabled"],
+          "columnsTo": ["institution_id", "id", "sections_enabled"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4480,14 +4180,8 @@
           "name": "teacher_assignment_class_offering_fk",
           "tableFrom": "teacher_assignments",
           "tableTo": "class_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "class_offering_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "class_offering_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4495,16 +4189,8 @@
           "name": "teacher_assignment_section_class_offering_fk",
           "tableFrom": "teacher_assignments",
           "tableTo": "section_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "section_offering_id",
-            "class_offering_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "class_offering_id"
-          ],
+          "columnsFrom": ["institution_id", "section_offering_id", "class_offering_id"],
+          "columnsTo": ["institution_id", "id", "class_offering_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4798,12 +4484,8 @@
           "name": "attendance_sessions_submitted_by_user_id_users_id_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "submitted_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["submitted_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4811,12 +4493,8 @@
           "name": "attendance_sessions_reopened_by_user_id_users_id_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "reopened_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["reopened_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4824,12 +4502,8 @@
           "name": "attendance_session_institution_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4837,16 +4511,8 @@
           "name": "attendance_session_section_mode_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "class_offerings",
-          "columnsFrom": [
-            "institution_id",
-            "class_offering_id",
-            "sections_enabled"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "sections_enabled"
-          ],
+          "columnsFrom": ["institution_id", "class_offering_id", "sections_enabled"],
+          "columnsTo": ["institution_id", "id", "sections_enabled"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4860,12 +4526,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4879,12 +4540,7 @@
             "school_class_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "school_class_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "school_class_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4892,14 +4548,8 @@
           "name": "attendance_session_academic_tenant_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4907,14 +4557,8 @@
           "name": "attendance_session_class_tenant_fk",
           "tableFrom": "attendance_sessions",
           "tableTo": "school_classes",
-          "columnsFrom": [
-            "institution_id",
-            "school_class_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "school_class_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5084,12 +4728,8 @@
           "name": "attendance_records_marked_by_user_id_users_id_fk",
           "tableFrom": "attendance_records",
           "tableTo": "users",
-          "columnsFrom": [
-            "marked_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["marked_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -5097,12 +4737,8 @@
           "name": "attendance_record_institution_fk",
           "tableFrom": "attendance_records",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5116,12 +4752,7 @@
             "class_offering_id",
             "academic_session_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "class_offering_id",
-            "academic_session_id"
-          ],
+          "columnsTo": ["institution_id", "id", "class_offering_id", "academic_session_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5150,16 +4781,8 @@
           "name": "attendance_record_session_section_scope_fk",
           "tableFrom": "attendance_records",
           "tableTo": "attendance_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "attendance_session_id",
-            "section_scope_key"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "section_scope_key"
-          ],
+          "columnsFrom": ["institution_id", "attendance_session_id", "section_scope_key"],
+          "columnsTo": ["institution_id", "id", "section_scope_key"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5167,16 +4790,8 @@
           "name": "attendance_record_placement_section_scope_fk",
           "tableFrom": "attendance_records",
           "tableTo": "student_placements",
-          "columnsFrom": [
-            "institution_id",
-            "student_placement_id",
-            "section_scope_key"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "section_scope_key"
-          ],
+          "columnsFrom": ["institution_id", "student_placement_id", "section_scope_key"],
+          "columnsTo": ["institution_id", "id", "section_scope_key"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5184,14 +4799,8 @@
           "name": "attendance_record_student_tenant_fk",
           "tableFrom": "attendance_records",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5270,12 +4879,8 @@
           "name": "attendance_corrections_corrected_by_user_id_users_id_fk",
           "tableFrom": "attendance_corrections",
           "tableTo": "users",
-          "columnsFrom": [
-            "corrected_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["corrected_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -5283,12 +4888,8 @@
           "name": "attendance_correction_institution_fk",
           "tableFrom": "attendance_corrections",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5296,14 +4897,8 @@
           "name": "attendance_correction_record_tenant_fk",
           "tableFrom": "attendance_corrections",
           "tableTo": "attendance_records",
-          "columnsFrom": [
-            "institution_id",
-            "attendance_record_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "attendance_record_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5420,12 +5015,8 @@
           "name": "fee_category_institution_fk",
           "tableFrom": "fee_categories",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5542,12 +5133,8 @@
           "name": "fee_plan_institution_fk",
           "tableFrom": "fee_plans",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5704,12 +5291,8 @@
           "name": "fee_plan_version_institution_fk",
           "tableFrom": "fee_plan_versions",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5717,14 +5300,8 @@
           "name": "fee_plan_version_plan_tenant_fk",
           "tableFrom": "fee_plan_versions",
           "tableTo": "fee_plans",
-          "columnsFrom": [
-            "institution_id",
-            "fee_plan_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "fee_plan_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5919,12 +5496,8 @@
           "name": "fee_plan_item_institution_fk",
           "tableFrom": "fee_plan_items",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5932,14 +5505,8 @@
           "name": "fee_plan_item_version_tenant_fk",
           "tableFrom": "fee_plan_items",
           "tableTo": "fee_plan_versions",
-          "columnsFrom": [
-            "institution_id",
-            "fee_plan_version_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "fee_plan_version_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5947,14 +5514,8 @@
           "name": "fee_plan_item_category_tenant_fk",
           "tableFrom": "fee_plan_items",
           "tableTo": "fee_categories",
-          "columnsFrom": [
-            "institution_id",
-            "fee_category_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "fee_category_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6115,12 +5676,8 @@
           "name": "fee_assignments_assigned_by_user_id_users_id_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "users",
-          "columnsFrom": [
-            "assigned_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["assigned_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -6128,12 +5685,8 @@
           "name": "fee_assignment_institution_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6141,14 +5694,8 @@
           "name": "fee_assignment_student_tenant_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6156,16 +5703,8 @@
           "name": "fee_assignment_enrollment_student_tenant_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "student_enrollments",
-          "columnsFrom": [
-            "institution_id",
-            "student_enrollment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "student_enrollment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6173,14 +5712,8 @@
           "name": "fee_assignment_session_tenant_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6188,14 +5721,8 @@
           "name": "fee_assignment_plan_version_tenant_fk",
           "tableFrom": "fee_assignments",
           "tableTo": "fee_plan_versions",
-          "columnsFrom": [
-            "institution_id",
-            "fee_plan_version_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "fee_plan_version_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6306,12 +5833,8 @@
           "name": "institution_payment_method_institution_fk",
           "tableFrom": "institution_payment_methods",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6504,12 +6027,8 @@
           "name": "fee_record_institution_fk",
           "tableFrom": "fee_records",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6517,14 +6036,8 @@
           "name": "fee_record_student_tenant_fk",
           "tableFrom": "fee_records",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6532,14 +6045,8 @@
           "name": "fee_record_session_tenant_fk",
           "tableFrom": "fee_records",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6547,16 +6054,8 @@
           "name": "fee_record_event_student_tenant_fk",
           "tableFrom": "fee_records",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6564,16 +6063,8 @@
           "name": "fee_record_enrolment_student_tenant_fk",
           "tableFrom": "fee_records",
           "tableTo": "student_enrollments",
-          "columnsFrom": [
-            "institution_id",
-            "student_enrollment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "student_enrollment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6581,14 +6072,8 @@
           "name": "fee_record_category_tenant_fk",
           "tableFrom": "fee_records",
           "tableTo": "fee_categories",
-          "columnsFrom": [
-            "institution_id",
-            "fee_category_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "fee_category_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6623,12 +6108,7 @@
             "fee_plan_version_id",
             "fee_category_id"
           ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "fee_plan_version_id",
-            "fee_category_id"
-          ],
+          "columnsTo": ["institution_id", "id", "fee_plan_version_id", "fee_category_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6904,12 +6384,8 @@
           "name": "fee_payments_verified_by_user_id_users_id_fk",
           "tableFrom": "fee_payments",
           "tableTo": "users",
-          "columnsFrom": [
-            "verified_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["verified_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -6917,12 +6393,8 @@
           "name": "fee_payments_recorded_by_user_id_users_id_fk",
           "tableFrom": "fee_payments",
           "tableTo": "users",
-          "columnsFrom": [
-            "recorded_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recorded_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -6930,12 +6402,8 @@
           "name": "fee_payment_institution_fk",
           "tableFrom": "fee_payments",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6943,14 +6411,8 @@
           "name": "fee_payment_student_tenant_fk",
           "tableFrom": "fee_payments",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6958,14 +6420,8 @@
           "name": "fee_payment_session_tenant_fk",
           "tableFrom": "fee_payments",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6973,16 +6429,8 @@
           "name": "fee_payment_event_student_tenant_fk",
           "tableFrom": "fee_payments",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6990,16 +6438,8 @@
           "name": "fee_payment_fee_record_student_tenant_fk",
           "tableFrom": "fee_payments",
           "tableTo": "fee_records",
-          "columnsFrom": [
-            "institution_id",
-            "fee_record_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "fee_record_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7007,14 +6447,8 @@
           "name": "fee_payment_method_tenant_fk",
           "tableFrom": "fee_payments",
           "tableTo": "institution_payment_methods",
-          "columnsFrom": [
-            "institution_id",
-            "payment_method_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "payment_method_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7176,12 +6610,8 @@
           "name": "import_batches_uploaded_by_user_id_users_id_fk",
           "tableFrom": "import_batches",
           "tableTo": "users",
-          "columnsFrom": [
-            "uploaded_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["uploaded_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -7189,12 +6619,8 @@
           "name": "import_batches_approved_by_user_id_users_id_fk",
           "tableFrom": "import_batches",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -7202,12 +6628,8 @@
           "name": "import_batch_institution_fk",
           "tableFrom": "import_batches",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7341,12 +6763,8 @@
           "name": "import_row_institution_fk",
           "tableFrom": "import_rows",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7354,14 +6772,8 @@
           "name": "import_row_batch_tenant_fk",
           "tableFrom": "import_rows",
           "tableTo": "import_batches",
-          "columnsFrom": [
-            "institution_id",
-            "import_batch_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "import_batch_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7504,12 +6916,8 @@
           "name": "audit_events_actor_user_id_users_id_fk",
           "tableFrom": "audit_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7517,12 +6925,8 @@
           "name": "audit_event_institution_fk",
           "tableFrom": "audit_events",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7639,12 +7043,8 @@
           "name": "financial_period_institution_fk",
           "tableFrom": "financial_periods",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7911,12 +7311,8 @@
           "name": "financial_events_actor_user_id_users_id_fk",
           "tableFrom": "financial_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -7924,12 +7320,8 @@
           "name": "financial_events_approved_by_user_id_users_id_fk",
           "tableFrom": "financial_events",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -7937,12 +7329,8 @@
           "name": "financial_event_institution_fk",
           "tableFrom": "financial_events",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7950,14 +7338,8 @@
           "name": "financial_event_student_tenant_fk",
           "tableFrom": "financial_events",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7965,16 +7347,8 @@
           "name": "financial_event_enrollment_student_tenant_fk",
           "tableFrom": "financial_events",
           "tableTo": "student_enrollments",
-          "columnsFrom": [
-            "institution_id",
-            "student_enrollment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "student_enrollment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7982,14 +7356,8 @@
           "name": "financial_event_session_tenant_fk",
           "tableFrom": "financial_events",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7997,14 +7365,8 @@
           "name": "financial_event_period_tenant_fk",
           "tableFrom": "financial_events",
           "tableTo": "financial_periods",
-          "columnsFrom": [
-            "institution_id",
-            "financial_period_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "financial_period_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8012,14 +7374,8 @@
           "name": "financial_event_reversal_tenant_fk",
           "tableFrom": "financial_events",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "reverses_event_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "reverses_event_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8202,12 +7558,8 @@
           "name": "financial_ledger_entries_actor_user_id_users_id_fk",
           "tableFrom": "financial_ledger_entries",
           "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8215,12 +7567,8 @@
           "name": "financial_ledger_institution_fk",
           "tableFrom": "financial_ledger_entries",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8228,14 +7576,8 @@
           "name": "financial_ledger_student_tenant_fk",
           "tableFrom": "financial_ledger_entries",
           "tableTo": "students",
-          "columnsFrom": [
-            "institution_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "student_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8243,14 +7585,8 @@
           "name": "financial_ledger_session_tenant_fk",
           "tableFrom": "financial_ledger_entries",
           "tableTo": "academic_sessions",
-          "columnsFrom": [
-            "institution_id",
-            "academic_session_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "academic_session_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8258,16 +7594,8 @@
           "name": "financial_ledger_event_student_tenant_fk",
           "tableFrom": "financial_ledger_entries",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8436,12 +7764,8 @@
           "name": "payment_allocation_institution_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8449,16 +7773,8 @@
           "name": "payment_allocation_payment_student_tenant_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "fee_payments",
-          "columnsFrom": [
-            "institution_id",
-            "payment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "payment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8466,16 +7782,8 @@
           "name": "payment_allocation_charge_student_tenant_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "fee_records",
-          "columnsFrom": [
-            "institution_id",
-            "fee_record_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "fee_record_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8483,16 +7791,8 @@
           "name": "payment_allocation_event_student_tenant_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8670,12 +7970,8 @@
           "name": "payment_refunds_requested_by_user_id_users_id_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "users",
-          "columnsFrom": [
-            "requested_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["requested_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8683,12 +7979,8 @@
           "name": "payment_refunds_approved_by_user_id_users_id_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approved_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8696,12 +7988,8 @@
           "name": "payment_refunds_paid_by_user_id_users_id_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "users",
-          "columnsFrom": [
-            "paid_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paid_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8709,12 +7997,8 @@
           "name": "payment_refund_institution_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8722,16 +8006,8 @@
           "name": "payment_refund_payment_student_tenant_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "fee_payments",
-          "columnsFrom": [
-            "institution_id",
-            "payment_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "payment_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8739,16 +8015,8 @@
           "name": "payment_refund_event_student_tenant_fk",
           "tableFrom": "payment_refunds",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id",
-            "student_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id",
-            "student_id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id", "student_id"],
+          "columnsTo": ["institution_id", "id", "student_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8831,12 +8099,8 @@
           "name": "receipt_sequence_institution_fk",
           "tableFrom": "receipt_sequences",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8983,12 +8247,8 @@
           "name": "payment_receipt_institution_fk",
           "tableFrom": "payment_receipts",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8996,14 +8256,8 @@
           "name": "payment_receipt_payment_tenant_fk",
           "tableFrom": "payment_receipts",
           "tableTo": "fee_payments",
-          "columnsFrom": [
-            "institution_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "payment_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9011,14 +8265,8 @@
           "name": "payment_receipt_replacement_tenant_fk",
           "tableFrom": "payment_receipts",
           "tableTo": "payment_receipts",
-          "columnsFrom": [
-            "institution_id",
-            "replaces_receipt_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "replaces_receipt_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9100,12 +8348,8 @@
           "name": "payment_allocation_reversal_institution_fk",
           "tableFrom": "payment_allocation_reversals",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9113,14 +8357,8 @@
           "name": "payment_allocation_reversal_allocation_tenant_fk",
           "tableFrom": "payment_allocation_reversals",
           "tableTo": "payment_allocations",
-          "columnsFrom": [
-            "institution_id",
-            "allocation_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "allocation_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9128,14 +8366,8 @@
           "name": "payment_allocation_reversal_event_tenant_fk",
           "tableFrom": "payment_allocation_reversals",
           "tableTo": "financial_events",
-          "columnsFrom": [
-            "institution_id",
-            "financial_event_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "financial_event_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9235,12 +8467,8 @@
           "name": "payment_receipt_voids_voided_by_user_id_users_id_fk",
           "tableFrom": "payment_receipt_voids",
           "tableTo": "users",
-          "columnsFrom": [
-            "voided_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["voided_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -9248,12 +8476,8 @@
           "name": "payment_receipt_void_institution_fk",
           "tableFrom": "payment_receipt_voids",
           "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["institution_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9261,14 +8485,8 @@
           "name": "payment_receipt_void_receipt_tenant_fk",
           "tableFrom": "payment_receipt_voids",
           "tableTo": "payment_receipts",
-          "columnsFrom": [
-            "institution_id",
-            "receipt_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "receipt_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9276,14 +8494,8 @@
           "name": "payment_receipt_void_replacement_tenant_fk",
           "tableFrom": "payment_receipt_voids",
           "tableTo": "payment_receipts",
-          "columnsFrom": [
-            "institution_id",
-            "replacement_receipt_id"
-          ],
-          "columnsTo": [
-            "institution_id",
-            "id"
-          ],
+          "columnsFrom": ["institution_id", "replacement_receipt_id"],
+          "columnsTo": ["institution_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9299,71 +8511,37 @@
     "public.academic_session_status": {
       "name": "academic_session_status",
       "schema": "public",
-      "values": [
-        "planned",
-        "active",
-        "completed",
-        "archived"
-      ]
+      "values": ["planned", "active", "completed", "archived"]
     },
     "public.attendance_session_status": {
       "name": "attendance_session_status",
       "schema": "public",
-      "values": [
-        "draft",
-        "submitted",
-        "reopened",
-        "cancelled"
-      ]
+      "values": ["draft", "submitted", "reopened", "cancelled"]
     },
     "public.attendance_status": {
       "name": "attendance_status",
       "schema": "public",
-      "values": [
-        "present",
-        "absent",
-        "leave",
-        "excused",
-        "half_day"
-      ]
+      "values": ["present", "absent", "leave", "excused", "half_day"]
     },
     "public.enrolment_status": {
       "name": "enrolment_status",
       "schema": "public",
-      "values": [
-        "active",
-        "transferred",
-        "withdrawn",
-        "completed"
-      ]
+      "values": ["active", "transferred", "withdrawn", "completed"]
     },
     "public.fee_payment_status": {
       "name": "fee_payment_status",
       "schema": "public",
-      "values": [
-        "pending_verification",
-        "posted",
-        "reversed",
-        "returned"
-      ]
+      "values": ["pending_verification", "posted", "reversed", "returned"]
     },
     "public.fee_plan_version_status": {
       "name": "fee_plan_version_status",
       "schema": "public",
-      "values": [
-        "draft",
-        "active",
-        "retired"
-      ]
+      "values": ["draft", "active", "retired"]
     },
     "public.fee_record_status": {
       "name": "fee_record_status",
       "schema": "public",
-      "values": [
-        "due",
-        "partially_paid",
-        "paid"
-      ]
+      "values": ["due", "partially_paid", "paid"]
     },
     "public.financial_event_type": {
       "name": "financial_event_type",
@@ -9383,18 +8561,12 @@
     "public.financial_ledger_direction": {
       "name": "financial_ledger_direction",
       "schema": "public",
-      "values": [
-        "debit",
-        "credit"
-      ]
+      "values": ["debit", "credit"]
     },
     "public.financial_period_status": {
       "name": "financial_period_status",
       "schema": "public",
-      "values": [
-        "open",
-        "closed"
-      ]
+      "values": ["open", "closed"]
     },
     "public.import_batch_status": {
       "name": "import_batch_status",
@@ -9415,69 +8587,37 @@
     "public.institution_status": {
       "name": "institution_status",
       "schema": "public",
-      "values": [
-        "active",
-        "suspended",
-        "archived"
-      ]
+      "values": ["active", "suspended", "archived"]
     },
     "public.membership_status": {
       "name": "membership_status",
       "schema": "public",
-      "values": [
-        "invited",
-        "active",
-        "suspended",
-        "revoked"
-      ]
+      "values": ["invited", "active", "suspended", "revoked"]
     },
     "public.platform_role": {
       "name": "platform_role",
       "schema": "public",
-      "values": [
-        "platform_owner",
-        "platform_administrator"
-      ]
+      "values": ["platform_owner", "platform_administrator"]
     },
     "public.receipt_status": {
       "name": "receipt_status",
       "schema": "public",
-      "values": [
-        "issued",
-        "void"
-      ]
+      "values": ["issued", "void"]
     },
     "public.refund_status": {
       "name": "refund_status",
       "schema": "public",
-      "values": [
-        "requested",
-        "approved",
-        "paid",
-        "rejected",
-        "cancelled"
-      ]
+      "values": ["requested", "approved", "paid", "rejected", "cancelled"]
     },
     "public.school_role": {
       "name": "school_role",
       "schema": "public",
-      "values": [
-        "school_owner",
-        "principal",
-        "school_administrator",
-        "accountant",
-        "teacher"
-      ]
+      "values": ["school_owner", "principal", "school_administrator", "accountant", "teacher"]
     },
     "public.student_status": {
       "name": "student_status",
       "schema": "public",
-      "values": [
-        "active",
-        "inactive",
-        "withdrawn",
-        "graduated"
-      ]
+      "values": ["active", "inactive", "withdrawn", "graduated"]
     }
   },
   "schemas": {},

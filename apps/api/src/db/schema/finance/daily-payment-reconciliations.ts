@@ -30,22 +30,58 @@ export const dailyPaymentReconciliations = pgTable(
     variancePaise: integer('variance_paise').notNull(),
     status: varchar('status', { length: 20 }).default('variance').notNull(),
     reviewNotes: varchar('review_notes', { length: 1000 }),
-    createdByUserId: uuid('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
-    reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, { onDelete: 'restrict' }),
+    createdByUserId: uuid('created_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, {
+      onDelete: 'restrict',
+    }),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
   },
   (t) => [
-    foreignKey({ columns: [t.institutionId], foreignColumns: [institutions.id], name: 'daily_payment_reconciliation_institution_fk' }),
-    foreignKey({ columns: [t.institutionId, t.paymentMethodId], foreignColumns: [institutionPaymentMethods.institutionId, institutionPaymentMethods.id], name: 'daily_payment_reconciliation_method_tenant_fk' }),
-    uniqueIndex('daily_payment_reconciliation_statement_unique').on(t.institutionId, t.reconciliationDate, t.paymentMethodId, t.statementReference),
+    foreignKey({
+      columns: [t.institutionId],
+      foreignColumns: [institutions.id],
+      name: 'daily_payment_reconciliation_institution_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.paymentMethodId],
+      foreignColumns: [institutionPaymentMethods.institutionId, institutionPaymentMethods.id],
+      name: 'daily_payment_reconciliation_method_tenant_fk',
+    }),
+    uniqueIndex('daily_payment_reconciliation_statement_unique').on(
+      t.institutionId,
+      t.reconciliationDate,
+      t.paymentMethodId,
+      t.statementReference,
+    ),
     uniqueIndex('daily_payment_reconciliation_tenant_id_unique').on(t.institutionId, t.id),
-    index('daily_payment_reconciliation_date_idx').on(t.institutionId, t.reconciliationDate, t.paymentMethodId),
-    check('daily_payment_reconciliation_statement_total_nonnegative', sql`${t.statementTotalPaise} >= 0`),
-    check('daily_payment_reconciliation_system_count_nonnegative', sql`${t.systemPaymentCount} >= 0`),
+    index('daily_payment_reconciliation_date_idx').on(
+      t.institutionId,
+      t.reconciliationDate,
+      t.paymentMethodId,
+    ),
+    check(
+      'daily_payment_reconciliation_statement_total_nonnegative',
+      sql`${t.statementTotalPaise} >= 0`,
+    ),
+    check(
+      'daily_payment_reconciliation_system_count_nonnegative',
+      sql`${t.systemPaymentCount} >= 0`,
+    ),
     check('daily_payment_reconciliation_system_total_nonnegative', sql`${t.systemTotalPaise} >= 0`),
-    check('daily_payment_reconciliation_variance_check', sql`${t.variancePaise} = ${t.statementTotalPaise} - ${t.systemTotalPaise}`),
-    check('daily_payment_reconciliation_status_check', sql`${t.status} IN ('matched', 'variance', 'reviewed')`),
-    check('daily_payment_reconciliation_review_check', sql`(${t.reviewedAt} IS NULL AND ${t.reviewedByUserId} IS NULL AND ${t.status} <> 'reviewed') OR (${t.reviewedAt} IS NOT NULL AND ${t.reviewedByUserId} IS NOT NULL AND ${t.status} = 'reviewed')`),
+    check(
+      'daily_payment_reconciliation_variance_check',
+      sql`${t.variancePaise} = ${t.statementTotalPaise} - ${t.systemTotalPaise}`,
+    ),
+    check(
+      'daily_payment_reconciliation_status_check',
+      sql`${t.status} IN ('matched', 'variance', 'reviewed')`,
+    ),
+    check(
+      'daily_payment_reconciliation_review_check',
+      sql`(${t.reviewedAt} IS NULL AND ${t.reviewedByUserId} IS NULL AND ${t.status} <> 'reviewed') OR (${t.reviewedAt} IS NOT NULL AND ${t.reviewedByUserId} IS NOT NULL AND ${t.status} = 'reviewed')`,
+    ),
   ],
 );

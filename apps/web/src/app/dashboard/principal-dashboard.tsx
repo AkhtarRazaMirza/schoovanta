@@ -9,13 +9,31 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 type PrincipalContext = {
   user: { id: string; email: string; fullName: string };
-  institution: { id: string; name: string; slug: string; timezone: string; roles: string[]; permissions: string[] };
+  institution: {
+    id: string;
+    name: string;
+    slug: string;
+    timezone: string;
+    roles: string[];
+    permissions: string[];
+  };
 };
 
 type ApiEnvelope<T> = { data?: T; meta?: { total?: number }; error?: { message?: string } };
-type AcademicSession = { id: string; name: string; status: string; startsOn: string; endsOn: string };
+type AcademicSession = {
+  id: string;
+  name: string;
+  status: string;
+  startsOn: string;
+  endsOn: string;
+};
 type SchoolClass = { id: string; name: string; isActive: boolean; offeringId: string | null };
-type StaffMember = { id: string; fullName: string; employmentStatus: string; designation: string | null };
+type StaffMember = {
+  id: string;
+  fullName: string;
+  employmentStatus: string;
+  designation: string | null;
+};
 type AttendanceSession = {
   id: string;
   className: string;
@@ -110,7 +128,12 @@ export function PrincipalDashboard({
     const [sessionsResult, staffResult, attendanceResult] = await Promise.allSettled([
       request<AcademicSession[]>('school/academic-sessions', slug),
       canReadStaff ? request<StaffMember[]>('people/staff', slug) : Promise.resolve(null),
-      canReadAttendance ? request<AttendanceSession[]>(`attendance/sessions?date=${localDate(context.institution.timezone)}`, slug) : Promise.resolve(null),
+      canReadAttendance
+        ? request<AttendanceSession[]>(
+            `attendance/sessions?date=${localDate(context.institution.timezone)}`,
+            slug,
+          )
+        : Promise.resolve(null),
     ]);
 
     let activeSession: AcademicSession | undefined;
@@ -123,7 +146,9 @@ export function PrincipalDashboard({
     }
 
     if (staffResult.status === 'fulfilled' && staffResult.value?.data) {
-      next.staffCount = staffResult.value.data.filter((member) => member.employmentStatus === 'active').length;
+      next.staffCount = staffResult.value.data.filter(
+        (member) => member.employmentStatus === 'active',
+      ).length;
     } else if (canReadStaff) {
       issues.push('staff');
     }
@@ -163,11 +188,19 @@ export function PrincipalDashboard({
     }
 
     setOverview(next);
-    setError(issues.length
-      ? `Some information could not be refreshed (${issues.join(', ')}). Available figures are still shown.`
-      : '');
+    setError(
+      issues.length
+        ? `Some information could not be refreshed (${issues.join(', ')}). Available figures are still shown.`
+        : '',
+    );
     setLoading(false);
-  }, [canReadAttendance, canReadClasses, canReadStaff, canReadStudents, context.institution.timezone]);
+  }, [
+    canReadAttendance,
+    canReadClasses,
+    canReadStaff,
+    canReadStudents,
+    context.institution.timezone,
+  ]);
 
   useEffect(() => {
     void Promise.resolve().then(loadOverview);
@@ -195,9 +228,10 @@ export function PrincipalDashboard({
             <h1>Principal overview</h1>
           </div>
           <div className={styles.topbarMeta}>
-            {overview.sessionName ? <span className={styles.sessionChip}>{overview.sessionName}</span> : null}
+            {overview.sessionName ? (
+              <span className={styles.sessionChip}>{overview.sessionName}</span>
+            ) : null}
             <span className={styles.roleChip}>Principal workspace</span>
-
           </div>
         </header>
 
@@ -216,7 +250,9 @@ export function PrincipalDashboard({
         {error ? (
           <div className={styles.noticeError} role="alert">
             <span>{error}</span>
-            <button type="button" onClick={() => void loadOverview()} disabled={loading}>Retry</button>
+            <button type="button" onClick={() => void loadOverview()} disabled={loading}>
+              Retry
+            </button>
           </div>
         ) : null}
 
@@ -225,7 +261,12 @@ export function PrincipalDashboard({
             <p className={styles.eyebrow}>SCHOOL SNAPSHOT</p>
             <h3>Core indicators</h3>
           </div>
-          <button className={styles.refreshButton} type="button" onClick={() => void loadOverview()} disabled={loading}>
+          <button
+            className={styles.refreshButton}
+            type="button"
+            onClick={() => void loadOverview()}
+            disabled={loading}
+          >
             <span aria-hidden="true">↻</span> {loading ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
@@ -233,34 +274,68 @@ export function PrincipalDashboard({
         <div className={styles.metricsGrid}>
           {canReadStudents ? (
             <article className={styles.metricCard}>
-              <div className={styles.metricTop}><span className={styles.metricIcon}>♧</span><span>ENROLMENT</span></div>
-              <strong className={styles.metricValue}>{loading && overview.studentCount === null ? '—' : overview.studentCount?.toLocaleString('en-IN') ?? '—'}</strong>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>♧</span>
+                <span>ENROLMENT</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && overview.studentCount === null
+                  ? '—'
+                  : (overview.studentCount?.toLocaleString('en-IN') ?? '—')}
+              </strong>
               <span className={styles.metricCaption}>Students in the current academic session</span>
-              <a href="/dashboard/students" className={styles.metricLink}>View student records <span aria-hidden="true">↗</span></a>
+              <a href="/dashboard/students" className={styles.metricLink}>
+                View student records <span aria-hidden="true">↗</span>
+              </a>
             </article>
           ) : null}
           {canReadStaff ? (
             <article className={styles.metricCard}>
-              <div className={styles.metricTop}><span className={styles.metricIcon}>♙</span><span>PEOPLE</span></div>
-              <strong className={styles.metricValue}>{loading && overview.staffCount === null ? '—' : overview.staffCount?.toLocaleString('en-IN') ?? '—'}</strong>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>♙</span>
+                <span>PEOPLE</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && overview.staffCount === null
+                  ? '—'
+                  : (overview.staffCount?.toLocaleString('en-IN') ?? '—')}
+              </strong>
               <span className={styles.metricCaption}>Active staff records</span>
-              <a href="/dashboard/staff" className={styles.metricLink}>View staff directory <span aria-hidden="true">↗</span></a>
+              <a href="/dashboard/staff" className={styles.metricLink}>
+                View staff directory <span aria-hidden="true">↗</span>
+              </a>
             </article>
           ) : null}
           {canReadClasses ? (
             <article className={styles.metricCard}>
-              <div className={styles.metricTop}><span className={styles.metricIcon}>▦</span><span>ACADEMICS</span></div>
-              <strong className={styles.metricValue}>{loading && overview.classCount === null ? '—' : overview.classCount?.toLocaleString('en-IN') ?? '—'}</strong>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>▦</span>
+                <span>ACADEMICS</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && overview.classCount === null
+                  ? '—'
+                  : (overview.classCount?.toLocaleString('en-IN') ?? '—')}
+              </strong>
               <span className={styles.metricCaption}>Active class offerings this session</span>
               <span className={styles.metricFootnote}>Academic structure</span>
             </article>
           ) : null}
           {canReadAttendance ? (
             <article className={styles.metricCard}>
-              <div className={styles.metricTop}><span className={styles.metricIcon}>◷</span><span>ATTENDANCE</span></div>
-              <strong className={styles.metricValue}>{loading && overview.attendance === null ? '—' : submittedCount.toLocaleString('en-IN')}</strong>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>◷</span>
+                <span>ATTENDANCE</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && overview.attendance === null
+                  ? '—'
+                  : submittedCount.toLocaleString('en-IN')}
+              </strong>
               <span className={styles.metricCaption}>Registers submitted today</span>
-              <a href="/dashboard/attendance" className={styles.metricLink}>Review attendance <span aria-hidden="true">↗</span></a>
+              <a href="/dashboard/attendance" className={styles.metricLink}>
+                Review attendance <span aria-hidden="true">↗</span>
+              </a>
             </article>
           ) : null}
         </div>
@@ -268,51 +343,124 @@ export function PrincipalDashboard({
         <div className={styles.contentGrid}>
           <section className={styles.panel}>
             <div className={styles.panelHeading}>
-              <div><p className={styles.eyebrow}>DAILY OVERSIGHT</p><h3>Attendance registers</h3></div>
-              <a href="/dashboard/attendance" className={styles.textLink}>Open attendance <span aria-hidden="true">↗</span></a>
+              <div>
+                <p className={styles.eyebrow}>DAILY OVERSIGHT</p>
+                <h3>Attendance registers</h3>
+              </div>
+              <a href="/dashboard/attendance" className={styles.textLink}>
+                Open attendance <span aria-hidden="true">↗</span>
+              </a>
             </div>
             {loading && overview.attendance === null ? (
-              <div className={styles.loadingRows} aria-label="Loading attendance registers"><span /><span /><span /></div>
+              <div className={styles.loadingRows} aria-label="Loading attendance registers">
+                <span />
+                <span />
+                <span />
+              </div>
             ) : attendance.length ? (
               <>
                 <div className={styles.attendanceSummary}>
-                  <div><strong>{submittedCount}</strong><span>Submitted</span></div>
-                  <div><strong>{draftCount}</strong><span>Draft</span></div>
-                  <div><strong>{reopenedCount}</strong><span>Reopened</span></div>
+                  <div>
+                    <strong>{submittedCount}</strong>
+                    <span>Submitted</span>
+                  </div>
+                  <div>
+                    <strong>{draftCount}</strong>
+                    <span>Draft</span>
+                  </div>
+                  <div>
+                    <strong>{reopenedCount}</strong>
+                    <span>Reopened</span>
+                  </div>
                 </div>
                 <div className={styles.registerList}>
                   {attendance.slice(0, 6).map((item) => (
                     <div className={styles.registerRow} key={item.id}>
-                      <span className={styles.registerMark} aria-hidden="true">{item.status === 'submitted' ? '✓' : item.status === 'reopened' ? '!' : '•'}</span>
-                      <span className={styles.registerName}><strong>{item.className}</strong><small>{item.sectionLabel ? `Section ${item.sectionLabel}` : 'Whole class'}</small></span>
-                      <span className={`${styles.status} ${item.status === 'submitted' ? styles.statusDone : item.status === 'reopened' ? styles.statusReview : styles.statusPending}`}>{item.status}</span>
+                      <span className={styles.registerMark} aria-hidden="true">
+                        {item.status === 'submitted' ? '✓' : item.status === 'reopened' ? '!' : '•'}
+                      </span>
+                      <span className={styles.registerName}>
+                        <strong>{item.className}</strong>
+                        <small>
+                          {item.sectionLabel ? `Section ${item.sectionLabel}` : 'Whole class'}
+                        </small>
+                      </span>
+                      <span
+                        className={`${styles.status} ${item.status === 'submitted' ? styles.statusDone : item.status === 'reopened' ? styles.statusReview : styles.statusPending}`}
+                      >
+                        {item.status}
+                      </span>
                     </div>
                   ))}
                 </div>
-                {attendance.length > 6 ? <p className={styles.moreNote}>Showing 6 of {attendance.length} registers.</p> : null}
-                {outstandingCount > 0 ? <p className={styles.attentionNote}>{outstandingCount} register{outstandingCount === 1 ? '' : 's'} still need attention.</p> : <p className={styles.goodNote}>All registers created today are submitted.</p>}
+                {attendance.length > 6 ? (
+                  <p className={styles.moreNote}>Showing 6 of {attendance.length} registers.</p>
+                ) : null}
+                {outstandingCount > 0 ? (
+                  <p className={styles.attentionNote}>
+                    {outstandingCount} register{outstandingCount === 1 ? '' : 's'} still need
+                    attention.
+                  </p>
+                ) : (
+                  <p className={styles.goodNote}>All registers created today are submitted.</p>
+                )}
               </>
             ) : (
               <div className={styles.emptyState}>
                 <span aria-hidden="true">◷</span>
                 <strong>No attendance registers yet</strong>
-                <p>Registers will appear here as teachers and authorised staff create them for today.</p>
+                <p>
+                  Registers will appear here as teachers and authorised staff create them for today.
+                </p>
               </div>
             )}
           </section>
 
           <aside className={styles.panel}>
             <div className={styles.panelHeading}>
-              <div><p className={styles.eyebrow}>QUICK ACCESS</p><h3>School operations</h3></div>
+              <div>
+                <p className={styles.eyebrow}>QUICK ACCESS</p>
+                <h3>School operations</h3>
+              </div>
             </div>
             <nav className={styles.actionList} aria-label="Principal quick access">
-              {canReadStudents ? <a href="/dashboard/students"><span className={styles.actionIcon}>♧</span><span><strong>Students</strong><small>Enrolment and student records</small></span><span aria-hidden="true">↗</span></a> : null}
-              {canReadStaff ? <a href="/dashboard/staff"><span className={styles.actionIcon}>♙</span><span><strong>Staff & teachers</strong><small>People and teaching assignments</small></span><span aria-hidden="true">↗</span></a> : null}
-              {canReadAttendance ? <a href="/dashboard/attendance"><span className={styles.actionIcon}>◷</span><span><strong>Daily attendance</strong><small>Registers and correction oversight</small></span><span aria-hidden="true">↗</span></a> : null}
+              {canReadStudents ? (
+                <a href="/dashboard/students">
+                  <span className={styles.actionIcon}>♧</span>
+                  <span>
+                    <strong>Students</strong>
+                    <small>Enrolment and student records</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : null}
+              {canReadStaff ? (
+                <a href="/dashboard/staff">
+                  <span className={styles.actionIcon}>♙</span>
+                  <span>
+                    <strong>Staff & teachers</strong>
+                    <small>People and teaching assignments</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : null}
+              {canReadAttendance ? (
+                <a href="/dashboard/attendance">
+                  <span className={styles.actionIcon}>◷</span>
+                  <span>
+                    <strong>Daily attendance</strong>
+                    <small>Registers and correction oversight</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : null}
             </nav>
             <div className={styles.scopeNote}>
               <span aria-hidden="true">✓</span>
-              <p><strong>Role-scoped school view</strong>Your overview only requests information covered by your school permissions.</p>
+              <p>
+                <strong>Role-scoped school view</strong>Your overview only requests information
+                covered by your school permissions.
+              </p>
             </div>
           </aside>
         </div>

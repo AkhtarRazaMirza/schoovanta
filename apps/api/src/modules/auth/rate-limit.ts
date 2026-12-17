@@ -2,7 +2,12 @@ import type { NextFunction, Request, Response } from 'express';
 import { sendError } from '../../http/responses.js';
 
 type Bucket = { count: number; resetAt: number };
-type RateLimitOptions = { windowMs?: number; maxPerIp?: number; maxPerIpAndEmail?: number; now?: () => number };
+type RateLimitOptions = {
+  windowMs?: number;
+  maxPerIp?: number;
+  maxPerIpAndEmail?: number;
+  now?: () => number;
+};
 
 export function createLoginRateLimiter(options: RateLimitOptions = {}) {
   const windowMs = options.windowMs ?? 15 * 60 * 1000;
@@ -13,7 +18,8 @@ export function createLoginRateLimiter(options: RateLimitOptions = {}) {
 
   function getKeyParts(request: Request) {
     const ip = request.socket.remoteAddress ?? 'unknown';
-    const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+    const email =
+      typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
     return { ipKey: `ip:${ip}`, identityKey: `identity:${ip}:${email}` };
   }
 
@@ -51,14 +57,18 @@ export function createLoginRateLimiter(options: RateLimitOptions = {}) {
     const { ipKey, identityKey } = getKeyParts(request);
     const ipBucket = getActiveBucket(ipKey, timestamp);
     const identityBucket = getActiveBucket(identityKey, timestamp);
-    const blockedBucket = ipBucket && ipBucket.count >= maxPerIp
-      ? ipBucket
-      : identityBucket && identityBucket.count >= maxPerIpAndEmail
-        ? identityBucket
-        : undefined;
+    const blockedBucket =
+      ipBucket && ipBucket.count >= maxPerIp
+        ? ipBucket
+        : identityBucket && identityBucket.count >= maxPerIpAndEmail
+          ? identityBucket
+          : undefined;
 
     if (blockedBucket) {
-      response.setHeader('Retry-After', String(Math.max(1, Math.ceil((blockedBucket.resetAt - timestamp) / 1000))));
+      response.setHeader(
+        'Retry-After',
+        String(Math.max(1, Math.ceil((blockedBucket.resetAt - timestamp) / 1000))),
+      );
       sendError(response, 429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
       return;
     }

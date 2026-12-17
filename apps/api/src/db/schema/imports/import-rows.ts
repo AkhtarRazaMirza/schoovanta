@@ -42,8 +42,17 @@ export const importRows = pgTable(
     uniqueIndex('import_row_tenant_id_unique').on(t.institutionId, t.id),
     check('import_row_number_positive', sql`${t.rowNumber} > 0`),
     check('import_row_raw_data_object_check', sql`jsonb_typeof(${t.rawData}) = 'object'`),
-    check('import_row_normalized_data_object_check', sql`${t.normalizedData} IS NULL OR jsonb_typeof(${t.normalizedData}) = 'object'`),
-    check('import_row_validation_errors_array_check', sql`jsonb_typeof(${t.validationErrors}) = 'array'`),
-    check('import_row_outcome_check', sql`${t.outcome} IS NULL OR ${t.outcome} IN ('created', 'updated', 'skipped', 'failed', 'conflict')`),
+    check(
+      'import_row_normalized_data_object_check',
+      sql`${t.normalizedData} IS NULL OR jsonb_typeof(${t.normalizedData}) = 'object'`,
+    ),
+    check(
+      'import_row_validation_errors_array_check',
+      sql`jsonb_typeof(${t.validationErrors}) = 'array'`,
+    ),
+    check(
+      'import_row_outcome_check',
+      sql`${t.outcome} IS NULL OR ${t.outcome} IN ('created', 'updated', 'skipped', 'failed', 'conflict')`,
+    ),
   ],
 );

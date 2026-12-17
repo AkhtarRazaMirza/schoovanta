@@ -69,9 +69,15 @@ describe('finance integrity schema', () => {
   });
 
   it('ties ledger entries and allocations to the same institution and student', () => {
-    const ledgerForeignKeys = getTableConfig(financialLedgerEntries).foreignKeys.map((fk) => fk.getName());
-    const allocationForeignKeys = getTableConfig(paymentAllocations).foreignKeys.map((fk) => fk.getName());
-    const reversalForeignKeys = getTableConfig(paymentAllocationReversals).foreignKeys.map((fk) => fk.getName());
+    const ledgerForeignKeys = getTableConfig(financialLedgerEntries).foreignKeys.map((fk) =>
+      fk.getName(),
+    );
+    const allocationForeignKeys = getTableConfig(paymentAllocations).foreignKeys.map((fk) =>
+      fk.getName(),
+    );
+    const reversalForeignKeys = getTableConfig(paymentAllocationReversals).foreignKeys.map((fk) =>
+      fk.getName(),
+    );
 
     expect(ledgerForeignKeys).toContain('financial_ledger_event_student_tenant_fk');
     expect(allocationForeignKeys).toContain('payment_allocation_payment_student_tenant_fk');
@@ -91,9 +97,15 @@ describe('finance integrity schema', () => {
   });
 
   it('keeps issued receipts and void history append-only with tenant-scoped numbering', () => {
-    const receiptIndexes = getTableConfig(paymentReceipts).indexes.map((index) => index.config.name);
-    const voidIndexes = getTableConfig(paymentReceiptVoids).indexes.map((index) => index.config.name);
-    const sequenceIndexes = getTableConfig(receiptSequences).indexes.map((index) => index.config.name);
+    const receiptIndexes = getTableConfig(paymentReceipts).indexes.map(
+      (index) => index.config.name,
+    );
+    const voidIndexes = getTableConfig(paymentReceiptVoids).indexes.map(
+      (index) => index.config.name,
+    );
+    const sequenceIndexes = getTableConfig(receiptSequences).indexes.map(
+      (index) => index.config.name,
+    );
 
     expect(receiptIndexes).toContain('payment_receipt_number_unique');
     expect(voidIndexes).toContain('payment_receipt_void_once_unique');
@@ -101,9 +113,17 @@ describe('finance integrity schema', () => {
   });
 
   it('allows concurrent financial events within an open period while blocking period closure', () => {
-    const migration = readFileSync(new URL('../drizzle/0004_spicy_kylun.sql', import.meta.url), 'utf8');
-    const guardStart = migration.indexOf('CREATE OR REPLACE FUNCTION guard_financial_event_period_and_reversal()');
-    const guardEnd = migration.indexOf('CREATE TRIGGER financial_event_period_and_reversal_guard', guardStart);
+    const migration = readFileSync(
+      new URL('../drizzle/0004_spicy_kylun.sql', import.meta.url),
+      'utf8',
+    );
+    const guardStart = migration.indexOf(
+      'CREATE OR REPLACE FUNCTION guard_financial_event_period_and_reversal()',
+    );
+    const guardEnd = migration.indexOf(
+      'CREATE TRIGGER financial_event_period_and_reversal_guard',
+      guardStart,
+    );
     const guard = migration.slice(guardStart, guardEnd);
 
     expect(guard).toContain('AND id = NEW.financial_period_id\n    FOR SHARE;');
@@ -111,7 +131,10 @@ describe('finance integrity schema', () => {
   });
 
   it('prevents mutation of posted charges and requires a complete charge ledger effect', () => {
-    const migration = readFileSync(new URL('../drizzle/0010_sweet_the_hand.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(
+      new URL('../drizzle/0010_sweet_the_hand.sql', import.meta.url),
+      'utf8',
+    );
 
     expect(migration).toContain('fee_record_financial_event_unique');
     expect(migration).toContain('guard_financial_ledger_entry');
@@ -121,7 +144,10 @@ describe('finance integrity schema', () => {
   });
 
   it('prevents overlapping effective fee-plan versions', () => {
-    const migration = readFileSync(new URL('../drizzle/0015_fee_plan_effective_range_guard.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(
+      new URL('../drizzle/0015_fee_plan_effective_range_guard.sql', import.meta.url),
+      'utf8',
+    );
 
     expect(migration).toContain('EXCLUDE USING gist');
     expect(migration).toContain('daterange("effective_from", "effective_to", \'[]\') WITH &&');
@@ -129,7 +155,10 @@ describe('finance integrity schema', () => {
   });
 
   it('freezes active fee-plan versions and validates generated student charges', () => {
-    const migration = readFileSync(new URL('../drizzle/0013_fee_plan_guards.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(
+      new URL('../drizzle/0013_fee_plan_guards.sql', import.meta.url),
+      'utf8',
+    );
 
     expect(migration).toContain('fee_plan_version_lifecycle_guard');
     expect(migration).toContain('fee_plan_item_lifecycle_guard');
@@ -140,13 +169,17 @@ describe('finance integrity schema', () => {
   });
 
   it('requires every financial event to have a matching source record and complete ledger effect', () => {
-    const migration = readFileSync(new URL('../drizzle/0011_finance_integrity_guards.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(
+      new URL('../drizzle/0011_finance_integrity_guards.sql', import.meta.url),
+      'utf8',
+    );
 
     expect(migration).toContain('fee_payment_no_delete');
     expect(migration).toContain('ensure_financial_event_effect_link');
     expect(migration).toContain('DEFERRABLE INITIALLY DEFERRED');
     expect(migration).toContain('Financial event is missing its matching source record');
-    expect(migration).toContain('Financial event must have one complete, balanced student-ledger effect');
+    expect(migration).toContain(
+      'Financial event must have one complete, balanced student-ledger effect',
+    );
   });
-
 });

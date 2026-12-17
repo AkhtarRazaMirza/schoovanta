@@ -94,7 +94,8 @@ export default function HomePage() {
             <p className="eyebrow">A calmer way to run your school</p>
             <h1>More time for what matters.</h1>
             <p className="story-description">
-              Keep student records, school fees, and daily attendance organized in one secure workspace.
+              Keep student records, school fees, and daily attendance organized in one secure
+              workspace.
             </p>
           </div>
           <div className="story-footnote">
@@ -115,7 +116,10 @@ export default function HomePage() {
               <div>
                 <p className="dev-preview-login-eyebrow">LOCAL DEVELOPMENT ONLY</p>
                 <h3>Preview a dashboard</h3>
-                <p>Open a seeded demo role without entering credentials. Permissions remain role-scoped.</p>
+                <p>
+                  Open a seeded demo role without entering credentials. Permissions remain
+                  role-scoped.
+                </p>
               </div>
               <label htmlFor="dev-preview-role">Dashboard role</label>
               <select
@@ -124,10 +128,17 @@ export default function HomePage() {
                 onChange={(event) => setPreviewRole(event.target.value)}
               >
                 {previewDashboards.map((dashboard) => (
-                  <option key={dashboard.value} value={dashboard.value}>{dashboard.label}</option>
+                  <option key={dashboard.value} value={dashboard.value}>
+                    {dashboard.label}
+                  </option>
                 ))}
               </select>
-              <button className="sign-in-button dev-preview-open" type="button" onClick={openDevelopmentPreview} disabled={isOpeningPreview}>
+              <button
+                className="sign-in-button dev-preview-open"
+                type="button"
+                onClick={openDevelopmentPreview}
+                disabled={isOpeningPreview}
+              >
                 {isOpeningPreview ? 'Opening preview…' : 'Open selected dashboard'}
                 <span aria-hidden="true">↗</span>
               </button>
@@ -163,7 +174,9 @@ export default function HomePage() {
 
             <div className="password-label-row">
               <label htmlFor="password">Password</label>
-              <a className="forgot-password" href="/reset-password">Forgot password?</a>
+              <a className="forgot-password" href="/reset-password">
+                Forgot password?
+              </a>
             </div>
             <input
               id="password"
@@ -177,7 +190,11 @@ export default function HomePage() {
               required
             />
 
-            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            {error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : null}
 
             <button className="sign-in-button" type="submit" disabled={isSubmitting}>
               {isSubmitting ? 'Signing in…' : 'Sign in'}
@@ -186,7 +203,9 @@ export default function HomePage() {
           </form>
 
           <p className="auth-help">Need access? Contact your school administrator.</p>
-          <p className="auth-security">Your session is protected with a secure, httpOnly sign-in cookie.</p>
+          <p className="auth-security">
+            Your session is protected with a secure, httpOnly sign-in cookie.
+          </p>
         </div>
       </section>
       <footer className="page-footer">

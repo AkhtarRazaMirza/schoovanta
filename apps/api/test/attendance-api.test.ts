@@ -18,7 +18,9 @@ describe('attendance API access controls', () => {
   });
 
   it('requires authentication before marking attendance', async () => {
-    const response = await request(app).post('/api/v1/attendance/sessions/11111111-1111-4111-8111-111111111111/records').send({ records: [] });
+    const response = await request(app)
+      .post('/api/v1/attendance/sessions/11111111-1111-4111-8111-111111111111/records')
+      .send({ records: [] });
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });
