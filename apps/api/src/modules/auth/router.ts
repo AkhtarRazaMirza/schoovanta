@@ -12,6 +12,7 @@ import {
 } from './middleware.js';
 import { createLoginRateLimiter } from './rate-limit.js';
 import { sendPasswordResetEmail } from './password-reset-email.js';
+import { logApplicationEvent } from '../../http/logger.js';
 
 const loginSchema = z
   .object({
@@ -133,11 +134,11 @@ export function createAuthRouter(
             await passwordResetMailer(user.email, user.fullName, token);
           } catch {
             // Keep the public response identical whether the account exists or delivery fails.
-            console.error('Password reset email delivery is unavailable.');
+            logApplicationEvent('warn', 'auth.password_reset_email_delivery_failed');
           }
         }
       } catch {
-        console.error('Password reset request could not be processed.');
+        logApplicationEvent('error', 'auth.password_reset_request_failed');
       }
 
       sendSuccess(response, {

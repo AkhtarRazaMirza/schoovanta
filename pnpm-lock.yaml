@@ -17,6 +17,9 @@ importers:
       prettier:
         specifier: 3.10.3
         version: 3.10.3
+      turbo:
+        specifier: ^2.11.16
+        version: 2.11.16
       typescript-eslint:
         specifier: 8.75.0
         version: 8.75.0(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
@@ -42,6 +45,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@schoovanta/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@types/cors':
         specifier: ^2.8.19
         version: 2.8.19
@@ -85,6 +91,9 @@ importers:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@schoovanta/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5
@@ -97,6 +106,14 @@ importers:
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+
+  packages/config: {}
+
+  packages/contracts: {}
+
+  packages/database: {}
+
+  packages/ui: {}
 
 packages:
 
@@ -1130,6 +1147,36 @@ packages:
 
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
+
+  '@turbo/darwin-64@2.11.16':
+    resolution: {integrity: sha512-aAr51BpWcjhMxKGZVvwW7pndXpG1VpZChdxmsCkx1s76QfppWn5Fk+KNdnkZcgssYZ16VtY6+9JAh6YSrZEPLg==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@turbo/darwin-arm64@2.11.16':
+    resolution: {integrity: sha512-tLBvoJGvPmO+nTzmJJo+UENn1n376IngVZYHekygs8cgeVr9cKlDeGAwY+Q8vUbs7LRamO/BETa/VwWe7BWO6Q==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@turbo/linux-64@2.11.16':
+    resolution: {integrity: sha512-i/zM+F63oz669vC7QkpINstE+L/7QiQEImMUBWV6QEcVvjeSr7ZEQmM0o0pW13JYglyc321nEHLRNHj0FGW4nQ==}
+    cpu: [x64]
+    os: [android, linux]
+
+  '@turbo/linux-arm64@2.11.16':
+    resolution: {integrity: sha512-1dvIrhaHQXxqF4+b7kJ6F+3vul9VlzpveZVvZS/1SA5b6iDsSa1kbpgCdDw3KoYLK0x6MssxzevpEMIvnmsNlQ==}
+    cpu: [arm64]
+    os: [android, linux]
+
+  '@turbo/windows-64@2.11.16':
+    resolution: {integrity: sha512-6AA1QU64VK9lrs02s7KjR2NhzKZorpuFMKPFV/VkOY+O0aQ8jplQ0zT3TO2AlDAllZohn6cyu26xrPnT5Eid4A==}
+    cpu: [x64]
+    os: [win32]
+
+  '@turbo/windows-arm64@2.11.16':
+    resolution: {integrity: sha512-YVaD0/pmFWUXy/CrgI35vASCRpyIAJmvyY7oZ/nXJYtYSFmfrZWErofckpnMaTgJMSAgV1oJr+Pv6/0izMKpeA==}
+    cpu: [arm64]
+    os: [win32]
 
   '@types/body-parser@2.2.0':
     resolution: {integrity: sha512-2xqOfKcCjEVvPzOqRa3Db4+CzY45+urO0ib+EvtV5G8z2SRhjVsEI8C6fXZjd0gLEszk27Z3UTpSgTI5Nh5QTg==}
@@ -3125,6 +3172,10 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
+  turbo@2.11.16:
+    resolution: {integrity: sha512-Ut0tuEUux6VniivDtLdxKN/qWNZGck/kVId1niAco5XXt4xJjeUMJ1OubOEf5ueBOGenTy4l/yBB1QBvZZpBsQ==}
+    hasBin: true
+
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
     engines: {node: '>= 0.8.0'}
@@ -4026,6 +4077,24 @@ snapshots:
   '@rtsao/scc@1.1.0': {}
 
   '@swc/helpers@0.5.24': {}
+
+  '@turbo/darwin-64@2.11.16':
+    optional: true
+
+  '@turbo/darwin-arm64@2.11.16':
+    optional: true
+
+  '@turbo/linux-64@2.11.16':
+    optional: true
+
+  '@turbo/linux-arm64@2.11.16':
+    optional: true
+
+  '@turbo/windows-64@2.11.16':
+    optional: true
+
+  '@turbo/windows-arm64@2.11.16':
+    optional: true
 
   '@types/body-parser@2.2.0':
     dependencies:
@@ -6206,6 +6275,15 @@ snapshots:
       esbuild: 0.28.2
     optionalDependencies:
       fsevents: 2.3.3
+
+  turbo@2.11.16:
+    optionalDependencies:
+      '@turbo/darwin-64': 2.11.16
+      '@turbo/darwin-arm64': 2.11.16
+      '@turbo/linux-64': 2.11.16
+      '@turbo/linux-arm64': 2.11.16
+      '@turbo/windows-64': 2.11.16
+      '@turbo/windows-arm64': 2.11.16
 
   type-check@0.4.0:
     dependencies:

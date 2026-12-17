@@ -61,11 +61,17 @@ jobs:
       - name: Type check
         run: pnpm typecheck
 
-      - name: Test
+      - name: Unit and API tests
         env:
           DEV_AUTH_BYPASS: 'true'
           NEXT_PUBLIC_DEV_PREVIEW: 'true'
         run: pnpm test
+
+      - name: Database integration tests (disposable PostgreSQL)
+        env:
+          SCHOOVANTA_ALLOW_DISPOSABLE_DB_TESTS: 'true'
+          SCHOOVANTA_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/schoovanta_test
+        run: pnpm --filter @schoovanta/api test:db
 
       - name: Build
         run: pnpm build

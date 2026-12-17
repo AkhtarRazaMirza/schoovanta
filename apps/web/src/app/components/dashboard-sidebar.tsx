@@ -24,7 +24,12 @@ const navigation = [
     href: '/dashboard/academics',
     label: 'Academics',
     icon: '▦',
-    permissions: ['class_section.read', 'class_section.manage', 'academic_session.read', 'academic_session.manage'],
+    permissions: [
+      'class_section.read',
+      'class_section.manage',
+      'academic_session.read',
+      'academic_session.manage',
+    ],
   },
   { href: '/dashboard/fees', label: 'Fees', icon: '₹', permissions: ['fee_plan.read'] },
   {

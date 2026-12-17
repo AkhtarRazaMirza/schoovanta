@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "@schoovanta/config/typescript/base",
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",

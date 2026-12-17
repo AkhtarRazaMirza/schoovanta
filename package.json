@@ -7,11 +7,11 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @schoovanta/api --filter @schoovanta/web dev",
-    "build": "pnpm -r --if-present build",
-    "lint": "eslint .",
-    "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm --filter @schoovanta/api test",
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "ui:check": "bash scripts/ui-lock.sh check"
@@ -20,6 +20,7 @@
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.1",
     "prettier": "3.10.3",
+    "turbo": "^2.11.16",
     "typescript-eslint": "8.75.0"
   }
 }

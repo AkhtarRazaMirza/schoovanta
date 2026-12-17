@@ -16,6 +16,43 @@ describe('API server', () => {
     expect(response.headers['x-request-id']).toBeTruthy();
   });
 
+  it('returns readiness when the injected dependency check succeeds', async () => {
+    let checkCount = 0;
+    const app = createServer(async () => {
+      checkCount += 1;
+    });
+
+    const response = await request(app).get('/api/v1/ready');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({ status: 'ready' });
+    expect(response.body.meta.requestId).toBe(response.headers['x-request-id']);
+    expect(checkCount).toBe(1);
+  });
+
+  it('returns a generic 503 readiness response when the dependency check fails', async () => {
+    const app = createServer(async () => {
+      throw new Error('private database host and credentials');
+    });
+
+    const response = await request(app).get('/api/v1/ready');
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toMatchObject({
+      code: 'NOT_READY',
+      message: 'The API is not ready to serve requests.',
+    });
+    expect(JSON.stringify(response.body)).not.toContain('private database host');
+    expect(JSON.stringify(response.body)).not.toContain('credentials');
+  });
+
+  it('fails closed when readiness has no dependency check configured', async () => {
+    const response = await request(createServer()).get('/api/v1/ready');
+
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe('NOT_READY');
+  });
+
   it('returns a structured not-found response for unknown API routes', async () => {
     const response = await request(app).get('/api/v1/unknown');
     expect(response.status).toBe(404);

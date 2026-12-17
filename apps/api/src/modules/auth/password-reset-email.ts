@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import { logApplicationEvent } from '../../http/logger.js';
 
 function escapeHtml(value: string): string {
   return value
@@ -21,7 +22,7 @@ export async function sendPasswordResetEmail(
   const emailFrom = process.env.EMAIL_FROM;
   if (!resendApiKey || !emailFrom) {
     if (env.NODE_ENV === 'development') {
-      console.info('Development password reset link:', resetUrl.toString());
+      logApplicationEvent('warn', 'auth.password_reset_email_skipped_in_development');
       return;
     }
     throw new Error('Password reset email delivery is not configured.');
