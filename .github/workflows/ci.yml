@@ -62,6 +62,9 @@ jobs:
         run: pnpm typecheck
 
       - name: Test
+        env:
+          DEV_AUTH_BYPASS: 'true'
+          NEXT_PUBLIC_DEV_PREVIEW: 'true'
         run: pnpm test
 
       - name: Build
