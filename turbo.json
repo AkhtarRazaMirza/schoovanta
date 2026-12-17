@@ -16,6 +16,14 @@
       "dependsOn": ["^typecheck"]
     },
     "test": {
+      "env": [
+        "NODE_ENV",
+        "PORT",
+        "CLIENT_URL",
+        "DATABASE_URL",
+        "DEV_AUTH_BYPASS",
+        "NEXT_PUBLIC_DEV_PREVIEW"
+      ],
       "outputs": ["coverage/**"]
     }
   }
