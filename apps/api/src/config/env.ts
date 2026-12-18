@@ -53,10 +53,14 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535),
   CLIENT_URL: clientOriginSchema,
   DATABASE_URL: postgresUrlSchema,
+  AUTH_JWT_SECRET: z.string().min(32, 'AUTH_JWT_SECRET must be at least 32 characters.').optional(),
 });
 
 // Fail closed: development auth bypass must never run in a production process.
 export const env = envSchema.parse(process.env);
+if (env.NODE_ENV === 'production' && !env.AUTH_JWT_SECRET) {
+  throw new Error('AUTH_JWT_SECRET is required when NODE_ENV=production.');
+}
 if (env.APP_ENV !== 'development' && (env.DEV_AUTH_BYPASS || env.NEXT_PUBLIC_DEV_PREVIEW)) {
   throw new Error('Development preview flags cannot be enabled when APP_ENV is not development.');
 }

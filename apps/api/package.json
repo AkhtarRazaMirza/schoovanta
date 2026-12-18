@@ -15,10 +15,12 @@
     "db:seed:permissions": "tsx src/db/seeds/permissions.ts",
     "db:bootstrap-school": "tsx src/db/seeds/bootstrap-school.ts",
     "db:seed:demo": "tsx src/db/seeds/demo-school.ts",
-    "test:unit": "vitest run --exclude test/database.test.ts",
-    "test:db": "vitest run test/database.test.ts"
+    "test:unit": "vitest run --exclude test/database.test.ts --exclude test/database.people.test.ts",
+    "test:db": "vitest run test/database.test.ts",
+    "test:db:people": "vitest run test/database.people.test.ts"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "18.0.10",
     "drizzle-orm": "^0.45.4",

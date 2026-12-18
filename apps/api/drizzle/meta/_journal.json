@@ -183,6 +183,13 @@
       "when": 1797417116399,
       "tag": "0025_lucky_roulette",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797594487750,
+      "tag": "0026_auth_session_security",
+      "breakpoints": true
     }
   ]
 }

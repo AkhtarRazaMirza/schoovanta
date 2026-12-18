@@ -9,6 +9,7 @@ import {
   requirePermission,
 } from '../src/modules/auth/middleware.js';
 import { hashPassword, hashSessionToken, verifyPassword } from '../src/modules/auth/password.js';
+import { signAccessToken } from '../src/modules/auth/jwt.js';
 import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
 
 const institution: InstitutionAuthContext = {
@@ -43,7 +44,21 @@ function createRepository(): AuthRepository {
           }
         : undefined,
     ),
-    createSession: vi.fn(async () => undefined),
+    findSessionById: vi.fn(async (sessionId: string) =>
+      sessionId === 'session-1'
+        ? {
+            id: 'session-1',
+            userId: 'user-1',
+            expiresAt: new Date(Date.now() + 60_000),
+            revokedAt: null,
+            email: 'owner@example.com',
+            fullName: 'School Owner',
+            isActive: true,
+          }
+        : undefined,
+    ),
+    upgradePasswordHashIfUnchanged: vi.fn(async () => true),
+    createSession: vi.fn(async () => 'session-1'),
     revokeSession: vi.fn(async () => undefined),
     createPasswordResetToken: vi.fn(async () => undefined),
     findPasswordResetToken: vi.fn(async (tokenHash: string) =>
@@ -56,14 +71,26 @@ function createRepository(): AuthRepository {
 }
 
 describe('password and session primitives', () => {
-  it('hashes passwords and verifies only the correct password', async () => {
+  it('hashes passwords with bcrypt and verifies only the correct password', async () => {
     const encoded = await hashPassword('Strong-password-123!');
+    expect(encoded).toMatch(/^\$2[aby]\$12\$/);
     expect(encoded).not.toContain('Strong-password-123!');
     await expect(verifyPassword('Strong-password-123!', encoded)).resolves.toBe(true);
     await expect(verifyPassword('wrong-password', encoded)).resolves.toBe(false);
   });
 
-  it('rejects malformed or unsupported password hashes safely', async () => {
+  it('verifies legacy scrypt hashes and rejects malformed hashes safely', async () => {
+    const { scryptSync, randomBytes } = await import('node:crypto');
+    const salt = randomBytes(16);
+    const derived = scryptSync('Legacy-Pass-123!', salt, 64, {
+      N: 16384,
+      r: 8,
+      p: 1,
+      maxmem: 64 * 1024 * 1024,
+    });
+    const legacyHash = `scrypt$16384$8$1$${salt.toString('base64url')}$${derived.toString('base64url')}`;
+    await expect(verifyPassword('Legacy-Pass-123!', legacyHash)).resolves.toBe(true);
+    await expect(verifyPassword('wrong-password', legacyHash)).resolves.toBe(false);
     await expect(verifyPassword('password', '$2b$invalid')).resolves.toBe(false);
     await expect(verifyPassword('password', null)).resolves.toBe(false);
   });
@@ -93,11 +120,16 @@ describe('authentication routes', () => {
   });
 
   it('creates a session only after valid credentials and active school membership', async () => {
-    const response = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com',
-      password: 'Correct-password-123!',
-      institutionSlug: 'green-valley',
-    });
+    const response = await request(app)
+      .post('/test-auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        email: 'owner@example.com',
+        password: 'Correct-password-123!',
+        institutionSlug: 'green-valley',
+      });
 
     expect(response.status).toBe(200);
     expect(response.body.data.user).toEqual({
@@ -118,16 +150,26 @@ describe('authentication routes', () => {
   });
 
   it('returns the same credential error for unknown users and wrong passwords', async () => {
-    const wrongPassword = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com',
-      password: 'wrong-password',
-      institutionSlug: 'green-valley',
-    });
-    const unknownUser = await request(app).post('/test-auth/login').send({
-      email: 'missing@example.com',
-      password: 'wrong-password',
-      institutionSlug: 'green-valley',
-    });
+    const wrongPassword = await request(app)
+      .post('/test-auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        email: 'owner@example.com',
+        password: 'wrong-password',
+        institutionSlug: 'green-valley',
+      });
+    const unknownUser = await request(app)
+      .post('/test-auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        email: 'missing@example.com',
+        password: 'wrong-password',
+        institutionSlug: 'green-valley',
+      });
 
     expect(wrongPassword.status).toBe(401);
     expect(unknownUser.status).toBe(401);
@@ -136,11 +178,16 @@ describe('authentication routes', () => {
 
   it('does not create a session for a user without active membership', async () => {
     vi.mocked(repository.findInstitutionContext).mockResolvedValueOnce(undefined);
-    const response = await request(app).post('/test-auth/login').send({
-      email: 'owner@example.com',
-      password: 'Correct-password-123!',
-      institutionSlug: 'other-school',
-    });
+    const response = await request(app)
+      .post('/test-auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        email: 'owner@example.com',
+        password: 'Correct-password-123!',
+        institutionSlug: 'other-school',
+      });
 
     expect(response.status).toBe(403);
     expect(repository.createSession).not.toHaveBeenCalled();
@@ -149,35 +196,50 @@ describe('authentication routes', () => {
   it('rejects malformed login payloads', async () => {
     const response = await request(app)
       .post('/test-auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
       .send({ email: 'not-an-email', password: '', institutionSlug: 'bad slug' });
     expect(response.status).toBe(400);
     expect(repository.findUserByEmail).not.toHaveBeenCalled();
   });
 
   it('rechecks active membership on every authenticated request', async () => {
+    const accessToken = signAccessToken('user-1', 'session-1');
     const response = await request(app)
       .get('/test-auth/me')
-      .set('Cookie', 'schoovanta_session=valid-session-token')
+      .set('Cookie', `schoovanta_access=${accessToken}`)
       .set('x-institution-slug', 'green-valley');
 
     expect(response.status).toBe(200);
     expect(response.body.data.institution.id).toBe('institution-1');
-    expect(repository.findSession).toHaveBeenCalledOnce();
+    expect(repository.findSessionById).toHaveBeenCalledWith('session-1');
     expect(repository.findInstitutionContext).toHaveBeenCalledWith('user-1', 'green-valley');
   });
 
-  it('denies a revoked or unknown session', async () => {
-    const response = await request(app)
+  it('rejects legacy schoovanta_session cookies and unknown access tokens', async () => {
+    const legacy = await request(app)
       .get('/test-auth/me')
-      .set('Cookie', 'schoovanta_session=unknown-token')
+      .set('Cookie', 'schoovanta_session=valid-session-token')
       .set('x-institution-slug', 'green-valley');
-    expect(response.status).toBe(401);
+    expect(legacy.status).toBe(401);
+    expect(legacy.body.error.code).toBe('UNAUTHENTICATED');
+
+    const unknown = await request(app)
+      .get('/test-auth/me')
+      .set('Cookie', 'schoovanta_access=unknown-token')
+      .set('x-institution-slug', 'green-valley');
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.error.code).toBe('SESSION_INVALID');
   });
 
   it('revokes the current session on logout', async () => {
+    const accessToken = signAccessToken('user-1', 'session-1');
     const response = await request(app)
       .post('/test-auth/logout')
-      .set('Cookie', 'schoovanta_session=valid-session-token')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', `schoovanta_access=${accessToken}; schoovanta_csrf=test-csrf-token`)
+      .set('x-csrf-token', 'test-csrf-token')
       .set('x-institution-slug', 'green-valley');
     expect(response.status).toBe(200);
     expect(repository.revokeSession).toHaveBeenCalledWith('session-1', expect.any(Date));
@@ -352,7 +414,7 @@ describe('tenant and permission guards', () => {
     );
     const response = await request(app)
       .get('/test-guard')
-      .set('Cookie', 'schoovanta_session=valid-session-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-1', 'session-1')}`)
       .set('x-institution-slug', 'green-valley');
     expect(response.status).toBe(200);
     expect(response.body.allowed).toBe(true);
@@ -372,7 +434,7 @@ describe('tenant and permission guards', () => {
     );
     const response = await request(app)
       .get('/test-guard')
-      .set('Cookie', 'schoovanta_session=valid-session-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-1', 'session-1')}`)
       .set('x-institution-slug', 'green-valley');
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe('FORBIDDEN');
@@ -391,7 +453,7 @@ describe('tenant and permission guards', () => {
     );
     const response = await request(app)
       .get('/test-guard')
-      .set('Cookie', 'schoovanta_session=valid-session-token');
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-1', 'session-1')}`);
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('INSTITUTION_CONTEXT_REQUIRED');
   });
@@ -441,9 +503,15 @@ describe('password reset lifecycle', () => {
 
     const known = await request(app)
       .post('/auth/password-reset/request')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
       .send({ email: 'owner@example.com' });
     const unknown = await request(app)
       .post('/auth/password-reset/request')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
       .send({ email: 'missing@example.com' });
 
     expect(known.status).toBe(200);
@@ -473,10 +541,15 @@ describe('password reset lifecycle', () => {
       ),
     );
 
-    const response = await request(app).post('/auth/password-reset/confirm').send({
-      token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
-      newPassword: 'A-new-strong-password-2026!',
-    });
+    const response = await request(app)
+      .post('/auth/password-reset/confirm')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
+        newPassword: 'A-new-strong-password-2026!',
+      });
 
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual({ passwordUpdated: true, sessionsRevoked: true });
@@ -484,7 +557,7 @@ describe('password reset lifecycle', () => {
     expect(repository.completePasswordReset).toHaveBeenCalledWith(
       'reset-1',
       'user-1',
-      expect.stringMatching(/^scrypt\$/),
+      expect.stringMatching(/^\$2[aby]\$12\$/),
       expect.any(Date),
     );
   });
@@ -501,11 +574,16 @@ describe('password reset lifecycle', () => {
       ),
     );
 
-    const response = await request(app).post('/auth/password-reset/confirm').send({
-      token:
-        'invalid-reset-token-abcdefghijklmnopqrstuvwxyz123456-abcdefghijklmnopqrstuvwxyz123456',
-      newPassword: 'A-new-strong-password-2026!',
-    });
+    const response = await request(app)
+      .post('/auth/password-reset/confirm')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        token:
+          'invalid-reset-token-abcdefghijklmnopqrstuvwxyz123456-abcdefghijklmnopqrstuvwxyz123456',
+        newPassword: 'A-new-strong-password-2026!',
+      });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('RESET_TOKEN_INVALID');
     expect(repository.completePasswordReset).not.toHaveBeenCalled();
@@ -522,10 +600,15 @@ describe('password reset lifecycle', () => {
         vi.fn(async () => undefined),
       ),
     );
-    const response = await request(app).post('/auth/password-reset/confirm').send({
-      token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
-      newPassword: 'short',
-    });
+    const response = await request(app)
+      .post('/auth/password-reset/confirm')
+      .set('Origin', 'http://localhost:3000')
+      .set('Cookie', 'schoovanta_csrf=test-csrf-token')
+      .set('x-csrf-token', 'test-csrf-token')
+      .send({
+        token: 'valid-reset-token-abcdefghijklmnopqrstuvwxyz123456',
+        newPassword: 'short',
+      });
     expect(response.status).toBe(400);
     expect(repository.findPasswordResetToken).not.toHaveBeenCalled();
   });

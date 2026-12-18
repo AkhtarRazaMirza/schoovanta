@@ -6,6 +6,7 @@ import {
   membershipRoles,
   schoolPermissions,
   schoolRolePermissions,
+  sessionRefreshTokens,
   sessions,
   users,
   auditEvents,
@@ -104,6 +105,7 @@ export const authRepository: AuthRepository = {
         revokedAt: sessions.revokedAt,
         email: users.email,
         fullName: users.fullName,
+        isActive: users.isActive,
       })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
@@ -119,12 +121,42 @@ export const authRepository: AuthRepository = {
     return session;
   },
 
+  async findSessionById(sessionId) {
+    const [session] = await db
+      .select({
+        id: sessions.id,
+        userId: sessions.userId,
+        expiresAt: sessions.expiresAt,
+        revokedAt: sessions.revokedAt,
+        email: users.email,
+        fullName: users.fullName,
+        isActive: users.isActive,
+      })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(
+        and(
+          eq(sessions.id, sessionId),
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, new Date()),
+          eq(users.isActive, true),
+        ),
+      )
+      .limit(1);
+    return session;
+  },
+
   async createSession(userId, institutionId, tokenHash, expiresAt) {
-    await db.transaction(async (transaction) => {
+    return db.transaction(async (transaction) => {
       const [session] = await transaction
         .insert(sessions)
         .values({ userId, tokenHash, expiresAt })
         .returning({ id: sessions.id });
+      await transaction.insert(sessionRefreshTokens).values({
+        sessionId: session.id,
+        tokenHash,
+        rotatedAt: null,
+      });
       await transaction.insert(auditEvents).values({
         institutionId,
         actorUserId: userId,
@@ -133,7 +165,116 @@ export const authRepository: AuthRepository = {
         resourceId: session.id,
         metadata: { expiresAt: expiresAt.toISOString() },
       });
+      return session.id;
     });
+  },
+
+  async rotateRefreshToken(currentTokenHash, nextTokenHash, nextExpiresAt, rotatedAt) {
+    return db.transaction(async (transaction) => {
+      const [tokenRow] = await transaction
+        .select({
+          id: sessionRefreshTokens.id,
+          sessionId: sessionRefreshTokens.sessionId,
+          rotatedAt: sessionRefreshTokens.rotatedAt,
+        })
+        .from(sessionRefreshTokens)
+        .where(eq(sessionRefreshTokens.tokenHash, currentTokenHash))
+        .for('update')
+        .limit(1);
+
+      if (!tokenRow) {
+        return { status: 'invalid' };
+      }
+
+      const [sessionRow] = await transaction
+        .select({
+          id: sessions.id,
+          userId: sessions.userId,
+          tokenHash: sessions.tokenHash,
+          expiresAt: sessions.expiresAt,
+          revokedAt: sessions.revokedAt,
+        })
+        .from(sessions)
+        .where(eq(sessions.id, tokenRow.sessionId))
+        .for('update')
+        .limit(1);
+
+      if (!sessionRow) {
+        return { status: 'invalid' };
+      }
+
+      if (tokenRow.rotatedAt !== null || sessionRow.tokenHash !== currentTokenHash) {
+        await transaction
+          .update(sessions)
+          .set({ revokedAt: rotatedAt })
+          .where(and(eq(sessions.id, sessionRow.id), isNull(sessions.revokedAt)));
+        return { status: 'reused', sessionId: sessionRow.id };
+      }
+
+      const [userRow] = await transaction
+        .select({
+          email: users.email,
+          fullName: users.fullName,
+          isActive: users.isActive,
+        })
+        .from(users)
+        .where(eq(users.id, sessionRow.userId))
+        .limit(1);
+
+      if (
+        !userRow ||
+        !userRow.isActive ||
+        sessionRow.revokedAt !== null ||
+        sessionRow.expiresAt <= new Date()
+      ) {
+        return { status: 'invalid' };
+      }
+
+      await transaction
+        .update(sessionRefreshTokens)
+        .set({ rotatedAt })
+        .where(eq(sessionRefreshTokens.id, tokenRow.id));
+
+      await transaction.insert(sessionRefreshTokens).values({
+        sessionId: sessionRow.id,
+        tokenHash: nextTokenHash,
+        rotatedAt: null,
+      });
+
+      await transaction
+        .update(sessions)
+        .set({
+          previousTokenHash: sessionRow.tokenHash,
+          tokenHash: nextTokenHash,
+          rotatedAt,
+          expiresAt: nextExpiresAt,
+        })
+        .where(eq(sessions.id, sessionRow.id));
+
+      return {
+        status: 'rotated',
+        sessionId: sessionRow.id,
+        userId: sessionRow.userId,
+        email: userRow.email,
+        fullName: userRow.fullName,
+      };
+    });
+  },
+
+  async upgradePasswordHashIfUnchanged(userId, expectedCurrentHash, nextBcryptHash) {
+    const updated = await db
+      .update(users)
+      .set({ passwordHash: nextBcryptHash, updatedAt: new Date() })
+      .where(and(eq(users.id, userId), eq(users.passwordHash, expectedCurrentHash)))
+      .returning({ id: users.id });
+    return updated.length > 0;
+  },
+
+  async revokeSessionFamily(sessionId, revokedAt) {
+    await db
+      .update(sessions)
+      .set({ revokedAt })
+      .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
   },
 
   async revokeSession(sessionId, revokedAt) {

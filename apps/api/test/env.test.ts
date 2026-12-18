@@ -85,4 +85,16 @@ describe('environment validation', () => {
   it('rejects unsupported runtime environments', () => {
     expect(envSchema.safeParse({ ...testEnvironment, NODE_ENV: 'preview' }).success).toBe(false);
   });
+
+  it('validates AUTH_JWT_SECRET minimum length when provided', () => {
+    expect(envSchema.safeParse({ ...testEnvironment, AUTH_JWT_SECRET: 'too-short' }).success).toBe(
+      false,
+    );
+    expect(
+      envSchema.safeParse({
+        ...testEnvironment,
+        AUTH_JWT_SECRET: 'valid-server-only-jwt-secret-32-plus-chars',
+      }).success,
+    ).toBe(true);
+  });
 });

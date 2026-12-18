@@ -8,11 +8,11 @@ import { studentPlacements } from '../src/db/schema/people/student-placements.js
 import { guardianRelationships } from '../src/db/schema/people/guardian-relationships.js';
 import { db, pool } from '../src/config/db.js';
 
-describe('PostgreSQL database connection', () => {
-  afterAll(async () => {
-    await pool.end();
-  });
+afterAll(async () => {
+  await pool.end();
+});
 
+describe('PostgreSQL database connection', () => {
   it('executes a query through the Drizzle client', async () => {
     const result = await db.execute(sql`select 1 as value`);
 
@@ -290,5 +290,182 @@ describe('PostgreSQL database connection', () => {
         `),
       ).rejects.toThrow();
     });
+  });
+});
+
+describe('Day 4 PostgreSQL authentication and session integration (requires 0026)', () => {
+  it('enforces atomic 20-in-5m / 1h lockout and expired cleanup in PostgreSQL', async () => {
+    const {
+      ACCOUNT_COOLDOWN_MS,
+      ACCOUNT_FAILURE_WINDOW_MS,
+      cleanupExpiredAccountLockouts,
+      createPostgresAccountLockoutStore,
+    } = await import('../src/modules/auth/rate-limit.js');
+
+    const store = createPostgresAccountLockoutStore();
+    const key = `db-lockout-test-${Date.now()}@schoovanta.test`;
+    const now = Date.now();
+
+    try {
+      await Promise.all(
+        Array.from({ length: 19 }, () =>
+          store.recordFailure(key, now, ACCOUNT_FAILURE_WINDOW_MS, 20, ACCOUNT_COOLDOWN_MS),
+        ),
+      );
+      const before20 = await store.get(key);
+      expect(before20?.failedCount).toBe(19);
+      expect(before20?.lockedUntil).toBeNull();
+
+      const on20 = await store.recordFailure(
+        key,
+        now,
+        ACCOUNT_FAILURE_WINDOW_MS,
+        20,
+        ACCOUNT_COOLDOWN_MS,
+      );
+      expect(on20.failedCount).toBe(20);
+      expect(on20.lockedUntil).toBe(now + ACCOUNT_COOLDOWN_MS);
+
+      await cleanupExpiredAccountLockouts(now + ACCOUNT_COOLDOWN_MS + 1_000);
+      expect(await store.get(key)).toBeUndefined();
+    } finally {
+      await store.reset(key);
+    }
+  });
+
+  it('detects multi-rotation refresh replay (T0 -> T1 -> T2) and prevents concurrent double-rotation', async () => {
+    const { authRepository } = await import('../src/modules/auth/repository.js');
+    const { hashSessionToken } = await import('../src/modules/auth/password.js');
+    const { auditEvents, institutions, institutionMemberships, users, sessions } =
+      await import('../src/db/schema.js');
+    const { eq } = await import('drizzle-orm');
+
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const [inst] = await db
+      .insert(institutions)
+      .values({
+        name: `Test School ${suffix}`,
+        slug: `test-school-${suffix}`,
+        timezone: 'Asia/Kolkata',
+      })
+      .returning({ id: institutions.id });
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `refresh-${suffix}@schoovanta.test`,
+        fullName: 'Refresh Test User',
+        passwordHash: '$2b$10$invalidplaceholderhashforintegrationtest00000000000000',
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    await db.insert(institutionMemberships).values({
+      institutionId: inst.id,
+      userId: user.id,
+      status: 'active',
+    });
+
+    const t0 = hashSessionToken(`t0-${suffix}`);
+    const t1 = hashSessionToken(`t1-${suffix}`);
+    const t2 = hashSessionToken(`t2-${suffix}`);
+    const tConcurrent = hashSessionToken(`tc-${suffix}`);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    try {
+      const sessionId = await authRepository.createSession(user.id, inst.id, t0, expiresAt);
+      expect(typeof sessionId).toBe('string');
+
+      const r1 = await authRepository.rotateRefreshToken!(t0, t1, expiresAt, new Date());
+      expect(r1.status).toBe('rotated');
+
+      const r2 = await authRepository.rotateRefreshToken!(t1, t2, expiresAt, new Date());
+      expect(r2.status).toBe('rotated');
+
+      // Concurrent rotation on T2: only one succeeds, the other sees reused/invalid
+      const [c1, c2] = await Promise.all([
+        authRepository.rotateRefreshToken!(t2, tConcurrent, expiresAt, new Date()),
+        authRepository.rotateRefreshToken!(
+          t2,
+          hashSessionToken(`tc2-${suffix}`),
+          expiresAt,
+          new Date(),
+        ),
+      ]);
+      const statuses = [c1.status, c2.status].sort();
+      expect(statuses).toEqual(['reused', 'rotated']);
+
+      // Replaying T0 after multiple rotations must also be detected as reused and leave session revoked
+      const replayT0 = await authRepository.rotateRefreshToken!(
+        t0,
+        hashSessionToken(`t3-${suffix}`),
+        expiresAt,
+        new Date(),
+      );
+      expect(replayT0.status).toBe('reused');
+
+      const [sessionRow] = await db
+        .select({ revokedAt: sessions.revokedAt })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId as string));
+      expect(sessionRow?.revokedAt).not.toBeNull();
+    } finally {
+      await db.delete(auditEvents).where(eq(auditEvents.institutionId, inst.id));
+      await db.delete(sessions).where(eq(sessions.userId, user.id));
+      await db
+        .delete(institutionMemberships)
+        .where(eq(institutionMemberships.institutionId, inst.id));
+      await db.delete(users).where(eq(users.id, user.id));
+      await db.delete(institutions).where(eq(institutions.id, inst.id));
+    }
+  });
+
+  it('performs atomic CAS scrypt-to-bcrypt upgrade without overwriting concurrent password changes', async () => {
+    const { authRepository } = await import('../src/modules/auth/repository.js');
+    const { hashPassword, verifyPassword } = await import('../src/modules/auth/password.js');
+    const { users } = await import('../src/db/schema.js');
+    const { eq } = await import('drizzle-orm');
+
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const oldScryptHash = 'scrypt$16384$8$1$abcdefghijklmnopqrstuv$0123456789abcdef';
+    const concurrentNewHash = await hashPassword('Concurrent-New-Pass-123!');
+    const upgradeBcryptHash = await hashPassword('Old-Pass-123!');
+
+    const [user] = await db
+      .insert(users)
+      .values({
+        email: `cas-${suffix}@schoovanta.test`,
+        fullName: 'CAS Test User',
+        passwordHash: oldScryptHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    try {
+      await db.update(users).set({ passwordHash: concurrentNewHash }).where(eq(users.id, user.id));
+
+      const casResult = await authRepository.upgradePasswordHashIfUnchanged!(
+        user.id,
+        oldScryptHash,
+        upgradeBcryptHash,
+      );
+      expect(casResult).toBe(false);
+
+      const [stored] = await db
+        .select({ passwordHash: users.passwordHash })
+        .from(users)
+        .where(eq(users.id, user.id));
+      expect(await verifyPassword('Concurrent-New-Pass-123!', stored?.passwordHash ?? null)).toBe(
+        true,
+      );
+
+      const secondUpgrade = await hashPassword('Second-New-Pass-123!');
+      const ok = await authRepository.upgradePasswordHashIfUnchanged!(
+        user.id,
+        concurrentNewHash,
+        secondUpgrade,
+      );
+      expect(ok).toBe(true);
+    } finally {
+      await db.delete(users).where(eq(users.id, user.id));
+    }
   });
 });

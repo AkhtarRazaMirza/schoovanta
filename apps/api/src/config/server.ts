@@ -3,6 +3,7 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import { env } from './env.js';
 import { createAuthRouter } from '../modules/auth/router.js';
+import { createCsrfAndOriginMiddleware } from '../modules/auth/csrf.js';
 import { createSchoolRouter } from '../modules/school/router.js';
 import { createPeopleRouter } from '../modules/people/router.js';
 import { createFinanceRouter } from '../modules/finance/router.js';
@@ -80,11 +81,16 @@ export function createServer(
     next();
   });
 
+  const cookieMutationCsrfGuard = createCsrfAndOriginMiddleware({
+    allowedOrigin: env.CLIENT_URL,
+    onlyWhenAuthCookiePresent: true,
+  });
+
   app.use('/api/v1/auth', createAuthRouter());
-  app.use('/api/v1/school', createSchoolRouter());
-  app.use('/api/v1/people', createPeopleRouter());
-  app.use('/api/v1/finance', createFinanceRouter());
-  app.use('/api/v1/attendance', createAttendanceRouter());
+  app.use('/api/v1/school', cookieMutationCsrfGuard, createSchoolRouter());
+  app.use('/api/v1/people', cookieMutationCsrfGuard, createPeopleRouter());
+  app.use('/api/v1/finance', cookieMutationCsrfGuard, createFinanceRouter());
+  app.use('/api/v1/attendance', cookieMutationCsrfGuard, createAttendanceRouter());
 
   // Liveness only: this endpoint does not claim database or dependency health.
   app.get('/api/v1/health', (_request, response) => {

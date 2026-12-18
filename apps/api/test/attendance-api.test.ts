@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createServer } from '../src/config/server.js';
 import { createErrorHandler } from '../src/http/error-handler.js';
 import { hashSessionToken } from '../src/modules/auth/password.js';
+import { signAccessToken } from '../src/modules/auth/jwt.js';
 import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
 import { createAttendanceRouter } from '../src/modules/attendance/router.js';
 import type { AttendanceRepository } from '../src/modules/attendance/types.js';
@@ -71,6 +72,57 @@ function createMockAuthRepository(): AuthRepository {
       if (userId === 'user-alpha-owner' && slug === 'school-alpha') return alphaOwnerContext;
       if (userId === 'user-beta-principal' && slug === 'school-beta') return betaPrincipalContext;
       return undefined;
+    }),
+    findSessionById: vi.fn(async (sessionId: string) => {
+      const byId: Record<string, { id: string; userId: string; email: string; fullName: string }> =
+        {
+          'sess-alpha-admin': {
+            id: 'sess-alpha-admin',
+            userId: 'user-alpha-admin',
+            email: 'admin@alpha.test',
+            fullName: 'Alpha Admin',
+          },
+          'sess-alpha-teacher': {
+            id: 'sess-alpha-teacher',
+            userId: 'user-alpha-teacher',
+            email: 'teacher@alpha.test',
+            fullName: 'Alpha Teacher',
+          },
+          'sess-alpha-accountant': {
+            id: 'sess-alpha-accountant',
+            userId: 'user-alpha-accountant',
+            email: 'accountant@alpha.test',
+            fullName: 'Alpha Accountant',
+          },
+          'sess-alpha-principal': {
+            id: 'sess-alpha-principal',
+            userId: 'user-alpha-principal',
+            email: 'principal@alpha.test',
+            fullName: 'Alpha Principal',
+          },
+          'sess-alpha-owner': {
+            id: 'sess-alpha-owner',
+            userId: 'user-alpha-owner',
+            email: 'owner@alpha.test',
+            fullName: 'Alpha Owner',
+          },
+          'sess-beta-admin': {
+            id: 'sess-beta-admin',
+            userId: 'user-beta-admin',
+            email: 'admin@beta.test',
+            fullName: 'Beta Admin',
+          },
+          'sess-beta-principal': {
+            id: 'sess-beta-principal',
+            userId: 'user-beta-principal',
+            email: 'principal@beta.test',
+            fullName: 'Beta Principal',
+          },
+        };
+      const match = byId[sessionId];
+      return match
+        ? { ...match, expiresAt: new Date(Date.now() + 60_000), revokedAt: null, isActive: true }
+        : undefined;
     }),
     findSession: vi.fn(async (tokenHash: string) => {
       const sessions: Record<
@@ -215,18 +267,27 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
   it('denies cross-tenant attendance access and scopes session queries by server institutionId', async () => {
     const denied = await request(app)
       .get('/api/v1/attendance/sessions?date=2026-04-01')
-      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
       .set('x-institution-slug', 'school-beta');
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe('INSTITUTION_ACCESS_DENIED');
 
     const alpha = await request(app)
       .get('/api/v1/attendance/sessions?date=2026-04-01')
-      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
       .set('x-institution-slug', 'school-alpha');
     const beta = await request(app)
       .get('/api/v1/attendance/sessions?date=2026-04-01')
-      .set('Cookie', 'schoovanta_session=beta-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-beta-principal', 'sess-beta-principal')}`,
+      )
       .set('x-institution-slug', 'school-beta');
 
     expect(alpha.status).toBe(200);
@@ -254,7 +315,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
   it('enforces Principal-only attendance.reopen and denies Teacher and School Owner', async () => {
     const teacherReopen = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/reopen`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({ reason: 'Need to correct a mis-marked student.' });
     expect(teacherReopen.status).toBe(403);
@@ -262,7 +326,7 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
 
     const ownerReopen = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/reopen`)
-      .set('Cookie', 'schoovanta_session=alpha-owner-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-owner', 'sess-alpha-owner')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({ reason: 'Owner attempting reopen without permission.' });
     expect(ownerReopen.status).toBe(403);
@@ -271,7 +335,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
 
     const principalReopen = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/reopen`)
-      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({ reason: 'Parent submitted verified late arrival note.' });
     expect(principalReopen.status).toBe(200);
@@ -286,7 +353,7 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
   it('passes assignedClassOnly and limitedSummary flags based on role permissions', async () => {
     const ownerSessions = await request(app)
       .get('/api/v1/attendance/sessions?date=2026-04-01')
-      .set('Cookie', 'schoovanta_session=alpha-owner-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-owner', 'sess-alpha-owner')}`)
       .set('x-institution-slug', 'school-alpha');
     expect(ownerSessions.status).toBe(200);
     expect(attendanceRepo.listSessions).toHaveBeenCalledWith(
@@ -299,7 +366,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
 
     const teacherMark = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/records`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({
         records: [{ studentPlacementId: UUID_PLACEMENT, status: 'present', isLate: true }],
@@ -315,7 +385,7 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
 
     const ownerMarkDenied = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/records`)
-      .set('Cookie', 'schoovanta_session=alpha-owner-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-owner', 'sess-alpha-owner')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({
         records: [{ studentPlacementId: UUID_PLACEMENT, status: 'present', isLate: false }],
@@ -327,7 +397,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
   it('preserves attendance validation and domain error mappings', async () => {
     const duplicatePlacement = await request(app)
       .post(`/api/v1/attendance/sessions/${UUID_ATTENDANCE_SESSION}/records`)
-      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({
         records: [
@@ -343,7 +416,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
     );
     const scopeDenied = await request(app)
       .post('/api/v1/attendance/sessions')
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({
         classOfferingId: UUID_CLASS_OFFERING,
@@ -358,7 +434,10 @@ describe('attendance unit-level authorization, Principal-only reopen, and tenant
     );
     const correctionNotReopened = await request(app)
       .post(`/api/v1/attendance/records/${UUID_RECORD}/corrections`)
-      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({ newStatus: 'present', reason: 'Verified attendance register correction.' });
     expect(correctionNotReopened.status).toBe(409);

@@ -1,6 +1,15 @@
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 
-function deriveKey(
+/**
+ * Bcrypt work factor 12 (2^12 = 4096 rounds).
+ * Keep this aligned with the approved minimum password-hashing work factor.
+ */
+export const BCRYPT_COST = 12;
+
+const KEY_LENGTH = 64;
+
+function deriveScryptKey(
   password: string,
   salt: Buffer,
   length: number,
@@ -13,26 +22,16 @@ function deriveKey(
     });
   });
 }
-const KEY_LENGTH = 64;
-const COST = 16384;
-const BLOCK_SIZE = 8;
-const PARALLELIZATION = 1;
 
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const derivedKey = (await deriveKey(password, salt, KEY_LENGTH, {
-    N: COST,
-    r: BLOCK_SIZE,
-    p: PARALLELIZATION,
-    maxmem: 64 * 1024 * 1024,
-  })) as Buffer;
-
-  return `scrypt$${COST}$${BLOCK_SIZE}$${PARALLELIZATION}$${salt.toString('base64url')}$${derivedKey.toString('base64url')}`;
+export function isLegacyScryptHash(encoded: string | null | undefined): boolean {
+  return typeof encoded === 'string' && encoded.startsWith('scrypt$');
 }
 
-export async function verifyPassword(password: string, encoded: string | null): Promise<boolean> {
-  if (!encoded) return false;
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_COST);
+}
 
+async function verifyLegacyScrypt(password: string, encoded: string): Promise<boolean> {
   const [algorithm, cost, blockSize, parallelization, saltText, keyText, extra] =
     encoded.split('$');
   if (
@@ -43,8 +42,9 @@ export async function verifyPassword(password: string, encoded: string | null): 
     !saltText ||
     !keyText ||
     extra !== undefined
-  )
+  ) {
     return false;
+  }
 
   const n = Number(cost);
   const r = Number(blockSize);
@@ -59,20 +59,39 @@ export async function verifyPassword(password: string, encoded: string | null): 
     !Number.isSafeInteger(p) ||
     p < 1 ||
     p > 4
-  )
+  ) {
     return false;
+  }
 
   try {
     const salt = Buffer.from(saltText, 'base64url');
     const expected = Buffer.from(keyText, 'base64url');
     if (salt.length < 16 || expected.length !== KEY_LENGTH) return false;
-    const actual = (await deriveKey(password, salt, expected.length, {
+    const actual = await deriveScryptKey(password, salt, expected.length, {
       N: n,
       r,
       p,
       maxmem: 128 * 1024 * 1024,
-    })) as Buffer;
+    });
     return timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyPassword(password: string, encoded: string | null): Promise<boolean> {
+  if (!encoded) return false;
+
+  if (isLegacyScryptHash(encoded)) {
+    return verifyLegacyScrypt(password, encoded);
+  }
+
+  if (!/^\$2[aby]\$\d{2}\$.{53}$/.test(encoded)) {
+    return false;
+  }
+
+  try {
+    return await bcrypt.compare(password, encoded);
   } catch {
     return false;
   }

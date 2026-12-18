@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createServer } from '../src/config/server.js';
 import { createErrorHandler } from '../src/http/error-handler.js';
 import { hashSessionToken } from '../src/modules/auth/password.js';
+import { signAccessToken } from '../src/modules/auth/jwt.js';
 import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
 import { createPeopleRouter } from '../src/modules/people/router.js';
 import type { PeopleRepository } from '../src/modules/people/types.js';
@@ -69,6 +70,57 @@ function createMockAuthRepository(): AuthRepository {
         return alphaAccountantContext;
       if (userId === 'user-beta-admin' && slug === 'school-beta') return betaAdminContext;
       return undefined;
+    }),
+    findSessionById: vi.fn(async (sessionId: string) => {
+      const byId: Record<string, { id: string; userId: string; email: string; fullName: string }> =
+        {
+          'sess-alpha-admin': {
+            id: 'sess-alpha-admin',
+            userId: 'user-alpha-admin',
+            email: 'admin@alpha.test',
+            fullName: 'Alpha Admin',
+          },
+          'sess-alpha-teacher': {
+            id: 'sess-alpha-teacher',
+            userId: 'user-alpha-teacher',
+            email: 'teacher@alpha.test',
+            fullName: 'Alpha Teacher',
+          },
+          'sess-alpha-accountant': {
+            id: 'sess-alpha-accountant',
+            userId: 'user-alpha-accountant',
+            email: 'accountant@alpha.test',
+            fullName: 'Alpha Accountant',
+          },
+          'sess-alpha-principal': {
+            id: 'sess-alpha-principal',
+            userId: 'user-alpha-principal',
+            email: 'principal@alpha.test',
+            fullName: 'Alpha Principal',
+          },
+          'sess-alpha-owner': {
+            id: 'sess-alpha-owner',
+            userId: 'user-alpha-owner',
+            email: 'owner@alpha.test',
+            fullName: 'Alpha Owner',
+          },
+          'sess-beta-admin': {
+            id: 'sess-beta-admin',
+            userId: 'user-beta-admin',
+            email: 'admin@beta.test',
+            fullName: 'Beta Admin',
+          },
+          'sess-beta-principal': {
+            id: 'sess-beta-principal',
+            userId: 'user-beta-principal',
+            email: 'principal@beta.test',
+            fullName: 'Beta Principal',
+          },
+        };
+      const match = byId[sessionId];
+      return match
+        ? { ...match, expiresAt: new Date(Date.now() + 60_000), revokedAt: null, isActive: true }
+        : undefined;
     }),
     findSession: vi.fn(async (tokenHash: string) => {
       const sessions: Record<
@@ -287,7 +339,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
   it('denies cross-tenant student listing and derives institutionId per tenant', async () => {
     const denied = await request(app)
       .get('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-beta');
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe('INSTITUTION_ACCESS_DENIED');
@@ -295,11 +347,11 @@ describe('student and guardian unit-level authorization and tenant context', () 
 
     const alpha = await request(app)
       .get('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha');
     const beta = await request(app)
       .get('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=beta-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-beta-admin', 'sess-beta-admin')}`)
       .set('x-institution-slug', 'school-beta');
 
     expect(alpha.status).toBe(200);
@@ -319,21 +371,30 @@ describe('student and guardian unit-level authorization and tenant context', () 
   it('enforces student.read, guardian.read, student.update, and student.archive RBAC', async () => {
     const deniedList = await request(app)
       .get('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-accountant-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-accountant', 'sess-alpha-accountant')}`,
+      )
       .set('x-institution-slug', 'school-alpha');
     expect(deniedList.status).toBe(403);
     expect(deniedList.body.error.code).toBe('FORBIDDEN');
 
     const deniedGuardians = await request(app)
       .get(`/api/v1/people/students/${UUID_STUDENT}/guardians`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha');
     expect(deniedGuardians.status).toBe(403);
     expect(deniedGuardians.body.error.code).toBe('FORBIDDEN');
 
     const detailWithoutGuardianPerm = await request(app)
       .get(`/api/v1/people/students/${UUID_STUDENT}`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha');
     expect(detailWithoutGuardianPerm.status).toBe(200);
     expect(detailWithoutGuardianPerm.body.data.guardians).toEqual([]);
@@ -341,14 +402,20 @@ describe('student and guardian unit-level authorization and tenant context', () 
 
     const deniedUpdate = await request(app)
       .patch(`/api/v1/people/students/${UUID_STUDENT}`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({ fullName: 'Changed Name' });
     expect(deniedUpdate.status).toBe(403);
 
     const deniedArchive = await request(app)
       .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({ effectiveDate: '2026-06-01' });
     expect(deniedArchive.status).toBe(403);
@@ -357,7 +424,10 @@ describe('student and guardian unit-level authorization and tenant context', () 
   it('requires guardian.create permission when admitting a student with guardian details', async () => {
     const denied = await request(app)
       .post('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
       .set('x-institution-slug', 'school-alpha')
       .send({
         fullName: 'Aarav Sharma',
@@ -374,7 +444,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
 
     const allowed = await request(app)
       .post('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({
         fullName: 'Aarav Sharma',
@@ -397,7 +467,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
   it('preserves student and guardian error mappings and validation checks', async () => {
     const invalidDates = await request(app)
       .post('/api/v1/people/students')
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({
         fullName: 'Aarav Sharma',
@@ -414,7 +484,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
     );
     const archiveBeforeEnrollment = await request(app)
       .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({ effectiveDate: '2026-03-01' });
     expect(archiveBeforeEnrollment.status).toBe(422);
@@ -425,7 +495,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
     );
     const duplicateAdmissionNumber = await request(app)
       .patch(`/api/v1/people/students/${UUID_STUDENT}`)
-      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha')
       .send({ admissionNumber: 'ADM-001' });
     expect(duplicateAdmissionNumber.status).toBe(409);

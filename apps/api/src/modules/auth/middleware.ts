@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { authRepository } from './repository.js';
 import { sendError } from '../../http/responses.js';
-import { hashSessionToken } from './password.js';
+import { verifyAccessToken } from './jwt.js';
 import { env } from '../../config/env.js';
 import type { AuthRepository, AuthUser, InstitutionAuthContext } from './types.js';
 
@@ -9,7 +9,8 @@ export type AuthenticatedRequest = Request & {
   auth?: { user: AuthUser; sessionId: string; institution?: InstitutionAuthContext };
 };
 
-const COOKIE_NAME = 'schoovanta_session';
+export const ACCESS_COOKIE_NAME = 'schoovanta_access';
+export const REFRESH_COOKIE_NAME = 'schoovanta_refresh';
 const DEV_PREVIEW_SESSION_ID = 'schoovanta-development-preview';
 const DEV_PREVIEW_ROLE_COOKIE = 'schoovanta_dev_preview_role';
 const DEV_PREVIEW_ACCOUNTS: Record<string, { email: string; label: string }> = {
@@ -74,19 +75,41 @@ export function createRequireSession(repository: AuthRepository = authRepository
         return;
       }
 
-      const token = readCookie(request, COOKIE_NAME);
-      if (!token) {
+      const accessJwt = readCookie(request, ACCESS_COOKIE_NAME);
+      if (!accessJwt) {
         sendError(response, 401, 'UNAUTHENTICATED', 'Sign in to continue.');
         return;
       }
-      const session = await repository.findSession(hashSessionToken(token));
-      if (!session) {
+      const claims = verifyAccessToken(accessJwt);
+      if (!claims) {
         sendError(response, 401, 'SESSION_INVALID', 'Your session is invalid or expired.');
         return;
       }
+      if (repository.findSessionById) {
+        const activeSession = await repository.findSessionById(claims.sid);
+        if (
+          !activeSession ||
+          activeSession.revokedAt !== null ||
+          activeSession.expiresAt <= new Date() ||
+          activeSession.isActive === false
+        ) {
+          sendError(response, 401, 'SESSION_INVALID', 'Your session is invalid or expired.');
+          return;
+        }
+        (request as AuthenticatedRequest).auth = {
+          user: {
+            id: activeSession.userId,
+            email: activeSession.email,
+            fullName: activeSession.fullName,
+          },
+          sessionId: activeSession.id,
+        };
+        next();
+        return;
+      }
       (request as AuthenticatedRequest).auth = {
-        user: { id: session.userId, email: session.email, fullName: session.fullName },
-        sessionId: session.id,
+        user: { id: claims.sub, email: '', fullName: '' },
+        sessionId: claims.sid,
       };
       next();
     } catch (error) {
