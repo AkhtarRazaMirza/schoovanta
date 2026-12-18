@@ -75,3 +75,50 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  migration-verify:
+    name: Verify clean PostgreSQL migration chain
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      PORT: 4187
+      CLIENT_URL: http://localhost:3000
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/schoovanta_migration_test
+      SCHOOVANTA_MIGRATION_ADMIN_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      SCHOOVANTA_MIGRATION_VERIFY: 'true'
+    services:
+      # This separate PostgreSQL service is disposable and isolated from the integration-test job.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: schoovanta_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d schoovanta_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.24.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run guarded clean-database migration verification
+        run: node apps/api/scripts/verify-migration-ci.mjs
