@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../../lib/api-client';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
@@ -69,7 +70,7 @@ type AttendanceDetail = {
 type MarkState = Record<string, { status: string; isLate: boolean }>;
 
 async function api<T>(path: string, slug: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}/api/v1/${path}`, {
+  const response = await apiFetch(`${API_URL}/api/v1/${path}`, {
     ...init,
     credentials: 'include',
     headers: {
@@ -183,12 +184,12 @@ export default function AttendancePage() {
       setSlug(workspaceSlug);
       try {
         const [contextResponse, sessionResponse] = await Promise.all([
-          fetch(`${API_URL}/api/v1/auth/me`, {
+          apiFetch(`${API_URL}/api/v1/auth/me`, {
             credentials: 'include',
             headers: { 'x-institution-slug': workspaceSlug },
             cache: 'no-store',
           }),
-          fetch(`${API_URL}/api/v1/attendance/academic-sessions`, {
+          apiFetch(`${API_URL}/api/v1/attendance/academic-sessions`, {
             credentials: 'include',
             headers: { 'x-institution-slug': workspaceSlug },
             cache: 'no-store',
@@ -464,7 +465,7 @@ export default function AttendancePage() {
 
   async function signOut() {
     try {
-      await fetch(`${API_URL}/api/v1/auth/logout`, {
+      await apiFetch(`${API_URL}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'x-institution-slug': slug },

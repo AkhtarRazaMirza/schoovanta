@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../lib/api-client';
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SchoovantaMark } from '../components/schoovanta-mark';
@@ -56,7 +57,7 @@ export default function HomePage() {
     setIsSubmitting(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/v1/auth/login`, {
+      const response = await apiFetch(`${API_URL}/api/v1/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../lib/api-client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../components/dashboard-sidebar';
@@ -26,7 +27,7 @@ type CurrentContext = {
 async function getActiveAcademicSessionName(slug: string, permissions: string[]) {
   if (!permissions.includes('academic_session.read')) return '';
   try {
-    const response = await fetch(`${API_URL}/api/v1/school/academic-sessions`, {
+    const response = await apiFetch(`${API_URL}/api/v1/school/academic-sessions`, {
       credentials: 'include',
       headers: { 'x-institution-slug': slug },
       cache: 'no-store',
@@ -54,7 +55,7 @@ export default function DashboardPage() {
       return;
     }
     try {
-      const response = await fetch(`${API_URL}/api/v1/auth/me`, {
+      const response = await apiFetch(`${API_URL}/api/v1/auth/me`, {
         credentials: 'include',
         headers: { 'x-institution-slug': slug },
         cache: 'no-store',
@@ -85,7 +86,7 @@ export default function DashboardPage() {
         active = false;
       };
     }
-    void fetch(`${API_URL}/api/v1/auth/me`, {
+    void apiFetch(`${API_URL}/api/v1/auth/me`, {
       credentials: 'include',
       headers: { 'x-institution-slug': slug },
       cache: 'no-store',
@@ -119,7 +120,7 @@ export default function DashboardPage() {
   async function signOut() {
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
     try {
-      await fetch(`${API_URL}/api/v1/auth/logout`, {
+      await apiFetch(`${API_URL}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: slug ? { 'x-institution-slug': slug } : {},

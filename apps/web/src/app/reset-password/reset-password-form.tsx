@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../lib/api-client';
 import { type FormEvent, useState } from 'react';
 import Link from 'next/link';
 import { SchoovantaMark } from '../components/schoovanta-mark';
@@ -26,7 +27,7 @@ export default function ResetPasswordForm({ token }: { token: string }) {
     }
     setSubmitting(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/api/v1/auth/password-reset/${isConfirming ? 'confirm' : 'request'}`,
         {
           method: 'POST',

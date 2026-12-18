@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../../lib/api-client';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
@@ -91,7 +92,7 @@ export default function StudentsPage() {
       const params = new URLSearchParams({ page: String(selectedPage), pageSize: '25' });
       if (selectedSession) params.set('academicSessionId', selectedSession);
       if (query.trim()) params.set('q', query.trim());
-      const response = await fetch(`${API_URL}/api/v1/people/students?${params}`, {
+      const response = await apiFetch(`${API_URL}/api/v1/people/students?${params}`, {
         credentials: 'include',
         headers: { 'x-institution-slug': slug },
         cache: 'no-store',
@@ -110,12 +111,12 @@ export default function StudentsPage() {
     async (slug: string, selectedSession: string) => {
       const headers = { 'x-institution-slug': slug };
       const [classResponse, sectionResponse] = await Promise.all([
-        fetch(`${API_URL}/api/v1/school/classes?academicSessionId=${selectedSession}`, {
+        apiFetch(`${API_URL}/api/v1/school/classes?academicSessionId=${selectedSession}`, {
           credentials: 'include',
           headers,
           cache: 'no-store',
         }),
-        fetch(`${API_URL}/api/v1/school/sections?academicSessionId=${selectedSession}`, {
+        apiFetch(`${API_URL}/api/v1/school/sections?academicSessionId=${selectedSession}`, {
           credentials: 'include',
           headers,
           cache: 'no-store',
@@ -148,12 +149,12 @@ export default function StudentsPage() {
       }
       try {
         const [contextResponse, sessionsResponse] = await Promise.all([
-          fetch(`${API_URL}/api/v1/auth/me`, {
+          apiFetch(`${API_URL}/api/v1/auth/me`, {
             credentials: 'include',
             headers: { 'x-institution-slug': slug },
             cache: 'no-store',
           }),
-          fetch(`${API_URL}/api/v1/school/academic-sessions`, {
+          apiFetch(`${API_URL}/api/v1/school/academic-sessions`, {
             credentials: 'include',
             headers: { 'x-institution-slug': slug },
             cache: 'no-store',
@@ -259,7 +260,7 @@ export default function StudentsPage() {
         relationship: form.guardianRelationship,
       };
     try {
-      const response = await fetch(`${API_URL}/api/v1/people/students`, {
+      const response = await apiFetch(`${API_URL}/api/v1/people/students`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'x-institution-slug': slug },
@@ -288,7 +289,7 @@ export default function StudentsPage() {
   async function signOut() {
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
     try {
-      await fetch(`${API_URL}/api/v1/auth/logout`, {
+      await apiFetch(`${API_URL}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: slug ? { 'x-institution-slug': slug } : {},

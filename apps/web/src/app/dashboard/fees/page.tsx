@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../../lib/api-client';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
@@ -94,7 +95,7 @@ type Workspace = {
 };
 
 async function api<T>(path: string, slug: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}/api/v1/${path}`, {
+  const response = await apiFetch(`${API_URL}/api/v1/${path}`, {
     ...init,
     credentials: 'include',
     headers: {
@@ -193,12 +194,12 @@ export default function FeesPage() {
       setSlug(workspaceSlug);
       try {
         const [contextResponse, sessionResponse, categoryData, planData] = await Promise.all([
-          fetch(`${API_URL}/api/v1/auth/me`, {
+          apiFetch(`${API_URL}/api/v1/auth/me`, {
             credentials: 'include',
             headers: { 'x-institution-slug': workspaceSlug },
             cache: 'no-store',
           }),
-          fetch(`${API_URL}/api/v1/school/academic-sessions`, {
+          apiFetch(`${API_URL}/api/v1/school/academic-sessions`, {
             credentials: 'include',
             headers: { 'x-institution-slug': workspaceSlug },
             cache: 'no-store',
@@ -642,7 +643,7 @@ export default function FeesPage() {
 
   async function signOut() {
     try {
-      await fetch(`${API_URL}/api/v1/auth/logout`, {
+      await apiFetch(`${API_URL}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'x-institution-slug': slug },

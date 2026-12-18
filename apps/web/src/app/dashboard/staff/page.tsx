@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../../lib/api-client';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
@@ -50,7 +51,7 @@ type Assignment = {
 };
 
 async function api<T>(path: string, slug: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}/api/v1/${path}`, {
+  const response = await apiFetch(`${API_URL}/api/v1/${path}`, {
     ...init,
     credentials: 'include',
     headers: {
@@ -303,7 +304,7 @@ export default function StaffPage() {
 
   async function signOut() {
     try {
-      await fetch(`${API_URL}/api/v1/auth/logout`, {
+      await apiFetch(`${API_URL}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'x-institution-slug': slug },

@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '../lib/api-client';
 import { useCallback, useEffect, useState } from 'react';
 import { DashboardSidebar } from '../components/dashboard-sidebar';
 import styles from './principal-dashboard.module.css';
@@ -72,7 +73,7 @@ function formatToday(timeZone: string) {
 }
 
 async function request<T>(path: string, slug: string): Promise<ApiEnvelope<T>> {
-  const response = await fetch(`${API_URL}/api/v1/${path}`, {
+  const response = await apiFetch(`${API_URL}/api/v1/${path}`, {
     credentials: 'include',
     cache: 'no-store',
     headers: { 'x-institution-slug': slug },
