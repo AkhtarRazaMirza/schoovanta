@@ -67,6 +67,9 @@ jobs:
           NEXT_PUBLIC_DEV_PREVIEW: 'true'
         run: pnpm test
 
+      - name: Apply migrations to disposable PostgreSQL
+        run: pnpm --filter @schoovanta/api db:migrate
+
       - name: Database integration tests (disposable PostgreSQL)
         env:
           SCHOOVANTA_ALLOW_DISPOSABLE_DB_TESTS: 'true'
