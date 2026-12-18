@@ -1,24 +1,16 @@
-import { and, asc, eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
-import { db } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../http/responses.js';
-import {
-  academicSessions,
-  auditEvents,
-  classOfferings,
-  institutionSettings,
-  institutions,
-  schoolClasses,
-  sectionOfferings,
-  sections,
-} from '../../db/schema.js';
+import { authRepository } from '../auth/repository.js';
+import type { AuthRepository } from '../auth/types.js';
 import {
   createRequireInstitution,
   createRequireSession,
   requirePermission,
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
+import { schoolRepository } from './repository.js';
+import type { SchoolRepository } from './types.js';
 
 const sessionIdSchema = z.string().uuid();
 const createSchoolClassSchema = z
@@ -53,9 +45,12 @@ const createAcademicSessionSchema = z
     path: ['endsOn'],
   });
 
-export function createSchoolRouter(): Router {
+export function createSchoolRouter(
+  repository: SchoolRepository = schoolRepository,
+  authRepo: AuthRepository = authRepository,
+): Router {
   const router = Router();
-  const requireSchool = [createRequireSession(), createRequireInstitution()];
+  const requireSchool = [createRequireSession(authRepo), createRequireInstitution(authRepo)];
 
   router.get(
     '/institution',
@@ -64,20 +59,8 @@ export function createSchoolRouter(): Router {
     async (request, response, next) => {
       try {
         const auth = (request as AuthenticatedRequest).auth!;
-        const [institution] = await db
-          .select({
-            id: institutions.id,
-            name: institutions.name,
-            slug: institutions.slug,
-            status: institutions.status,
-            timezone: institutions.timezone,
-            locale: institutions.locale,
-            currency: institutions.currency,
-          })
-          .from(institutions)
-          .where(eq(institutions.id, auth.institution!.id))
-          .limit(1);
-        if (!institution) {
+        const workspace = await repository.getInstitutionWorkspace(auth.institution!.id);
+        if (!workspace) {
           sendError(
             response,
             404,
@@ -86,18 +69,7 @@ export function createSchoolRouter(): Router {
           );
           return;
         }
-        const [settings] = await db
-          .select({
-            attendancePolicy: institutionSettings.attendancePolicy,
-            calendarPolicy: institutionSettings.calendarPolicy,
-          })
-          .from(institutionSettings)
-          .where(eq(institutionSettings.institutionId, institution.id))
-          .limit(1);
-        sendSuccess(response, {
-          institution,
-          settings: settings ?? { attendancePolicy: {}, calendarPolicy: {} },
-        });
+        sendSuccess(response, workspace);
       } catch (error) {
         next(error);
       }
@@ -123,31 +95,12 @@ export function createSchoolRouter(): Router {
 
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [session] = await transaction
-            .insert(academicSessions)
-            .values({
-              institutionId: auth.institution!.id,
-              name: parsed.data.name,
-              startsOn: parsed.data.startsOn,
-              endsOn: parsed.data.endsOn,
-            })
-            .returning({
-              id: academicSessions.id,
-              name: academicSessions.name,
-              startsOn: academicSessions.startsOn,
-              endsOn: academicSessions.endsOn,
-              status: academicSessions.status,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'academic_session.create',
-            resourceType: 'academic_session',
-            resourceId: session.id,
-            metadata: { name: session.name, startsOn: session.startsOn, endsOn: session.endsOn },
-          });
-          return session;
+        const created = await repository.createAcademicSession({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          name: parsed.data.name,
+          startsOn: parsed.data.startsOn,
+          endsOn: parsed.data.endsOn,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -174,18 +127,7 @@ export function createSchoolRouter(): Router {
     async (request, response, next) => {
       try {
         const auth = (request as AuthenticatedRequest).auth!;
-        const rows = await db
-          .select({
-            id: academicSessions.id,
-            name: academicSessions.name,
-            startsOn: academicSessions.startsOn,
-            endsOn: academicSessions.endsOn,
-            status: academicSessions.status,
-            createdAt: academicSessions.createdAt,
-          })
-          .from(academicSessions)
-          .where(eq(academicSessions.institutionId, auth.institution!.id))
-          .orderBy(asc(academicSessions.startsOn));
+        const rows = await repository.listAcademicSessions(auth.institution!.id);
         sendSuccess(response, rows);
       } catch (error) {
         next(error);
@@ -211,29 +153,11 @@ export function createSchoolRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [schoolClass] = await transaction
-            .insert(schoolClasses)
-            .values({
-              institutionId: auth.institution!.id,
-              name: parsed.data.name,
-              sortOrder: parsed.data.sortOrder,
-            })
-            .returning({
-              id: schoolClasses.id,
-              name: schoolClasses.name,
-              sortOrder: schoolClasses.sortOrder,
-              isActive: schoolClasses.isActive,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'school_class.create',
-            resourceType: 'school_class',
-            resourceId: schoolClass.id,
-            metadata: { name: schoolClass.name, sortOrder: schoolClass.sortOrder },
-          });
-          return schoolClass;
+        const created = await repository.createSchoolClass({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          name: parsed.data.name,
+          sortOrder: parsed.data.sortOrder,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -270,34 +194,12 @@ export function createSchoolRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [offering] = await transaction
-            .insert(classOfferings)
-            .values({
-              institutionId: auth.institution!.id,
-              schoolClassId: parsed.data.schoolClassId,
-              academicSessionId: parsed.data.academicSessionId,
-              sectionsEnabled: parsed.data.sectionsEnabled,
-            })
-            .returning({
-              id: classOfferings.id,
-              schoolClassId: classOfferings.schoolClassId,
-              academicSessionId: classOfferings.academicSessionId,
-              sectionsEnabled: classOfferings.sectionsEnabled,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'class_offering.create',
-            resourceType: 'class_offering',
-            resourceId: offering.id,
-            metadata: {
-              schoolClassId: offering.schoolClassId,
-              academicSessionId: offering.academicSessionId,
-              sectionsEnabled: offering.sectionsEnabled,
-            },
-          });
-          return offering;
+        const created = await repository.createClassOffering({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          schoolClassId: parsed.data.schoolClassId,
+          academicSessionId: parsed.data.academicSessionId,
+          sectionsEnabled: parsed.data.sectionsEnabled,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -344,81 +246,12 @@ export function createSchoolRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [offering] = await transaction
-            .select({
-              id: classOfferings.id,
-              schoolClassId: classOfferings.schoolClassId,
-              academicSessionId: classOfferings.academicSessionId,
-              sectionsEnabled: classOfferings.sectionsEnabled,
-            })
-            .from(classOfferings)
-            .where(
-              and(
-                eq(classOfferings.institutionId, auth.institution!.id),
-                eq(classOfferings.id, parsed.data.classOfferingId),
-              ),
-            )
-            .for('share')
-            .limit(1);
-          if (!offering)
-            throw Object.assign(new Error('Class offering not found'), {
-              code: 'CLASS_OFFERING_NOT_FOUND',
-            });
-          if (!offering.sectionsEnabled)
-            throw Object.assign(new Error('Sections are disabled for this class'), {
-              code: 'SECTIONS_DISABLED',
-            });
-
-          await transaction
-            .insert(sections)
-            .values({
-              institutionId: auth.institution!.id,
-              schoolClassId: offering.schoolClassId,
-              code: parsed.data.code,
-            })
-            .onConflictDoNothing();
-          const [section] = await transaction
-            .select({ id: sections.id })
-            .from(sections)
-            .where(
-              and(
-                eq(sections.institutionId, auth.institution!.id),
-                eq(sections.schoolClassId, offering.schoolClassId),
-                eq(sections.code, parsed.data.code),
-              ),
-            )
-            .limit(1);
-          const [sectionOffering] = await transaction
-            .insert(sectionOfferings)
-            .values({
-              institutionId: auth.institution!.id,
-              classOfferingId: offering.id,
-              sectionId: section.id,
-              schoolClassId: offering.schoolClassId,
-              academicSessionId: offering.academicSessionId,
-              sectionsEnabled: true,
-              label: parsed.data.label,
-            })
-            .returning({
-              id: sectionOfferings.id,
-              sectionId: sectionOfferings.sectionId,
-              label: sectionOfferings.label,
-              academicSessionId: sectionOfferings.academicSessionId,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'section_offering.create',
-            resourceType: 'section_offering',
-            resourceId: sectionOffering.id,
-            metadata: {
-              classOfferingId: offering.id,
-              sectionCode: parsed.data.code,
-              label: sectionOffering.label,
-            },
-          });
-          return sectionOffering;
+        const created = await repository.createSection({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          classOfferingId: parsed.data.classOfferingId,
+          code: parsed.data.code,
+          label: parsed.data.label,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -473,27 +306,7 @@ export function createSchoolRouter(): Router {
           return;
         }
         const sessionId = parsedSessionId?.success ? parsedSessionId.data : undefined;
-        const rows = await db
-          .select({
-            id: schoolClasses.id,
-            name: schoolClasses.name,
-            sortOrder: schoolClasses.sortOrder,
-            isActive: schoolClasses.isActive,
-            offeringId: classOfferings.id,
-            academicSessionId: classOfferings.academicSessionId,
-            sectionsEnabled: classOfferings.sectionsEnabled,
-          })
-          .from(schoolClasses)
-          .leftJoin(
-            classOfferings,
-            and(
-              eq(classOfferings.institutionId, schoolClasses.institutionId),
-              eq(classOfferings.schoolClassId, schoolClasses.id),
-              ...(sessionId ? [eq(classOfferings.academicSessionId, sessionId)] : []),
-            ),
-          )
-          .where(eq(schoolClasses.institutionId, auth.institution!.id))
-          .orderBy(asc(schoolClasses.sortOrder), asc(schoolClasses.name));
+        const rows = await repository.listClasses(auth.institution!.id, sessionId);
         sendSuccess(response, rows);
       } catch (error) {
         next(error);
@@ -516,41 +329,8 @@ export function createSchoolRouter(): Router {
           sendError(response, 400, 'VALIDATION_ERROR', 'academicSessionId must be a valid UUID.');
           return;
         }
-        const rows = await db
-          .select({
-            id: sectionOfferings.id,
-            classOfferingId: sectionOfferings.classOfferingId,
-            label: sectionOfferings.label,
-            classId: schoolClasses.id,
-            className: schoolClasses.name,
-            academicSessionId: sectionOfferings.academicSessionId,
-            sectionId: sections.id,
-            sectionCode: sections.code,
-          })
-          .from(sectionOfferings)
-          .innerJoin(
-            schoolClasses,
-            and(
-              eq(schoolClasses.institutionId, sectionOfferings.institutionId),
-              eq(schoolClasses.id, sectionOfferings.schoolClassId),
-            ),
-          )
-          .innerJoin(
-            sections,
-            and(
-              eq(sections.institutionId, sectionOfferings.institutionId),
-              eq(sections.id, sectionOfferings.sectionId),
-            ),
-          )
-          .where(
-            and(
-              eq(sectionOfferings.institutionId, auth.institution!.id),
-              ...(parsedSessionId?.success
-                ? [eq(sectionOfferings.academicSessionId, parsedSessionId.data)]
-                : []),
-            ),
-          )
-          .orderBy(asc(schoolClasses.sortOrder), asc(sectionOfferings.label));
+        const sessionId = parsedSessionId?.success ? parsedSessionId.data : undefined;
+        const rows = await repository.listSections(auth.institution!.id, sessionId);
         sendSuccess(response, rows);
       } catch (error) {
         next(error);

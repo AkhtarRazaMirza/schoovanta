@@ -1,0 +1,1067 @@
+import { and, asc, desc, eq, gte, ilike, isNull, lte, or, sql } from 'drizzle-orm';
+import { db } from '../../config/db.js';
+import {
+  academicSessions,
+  auditEvents,
+  classOfferings,
+  guardianContacts,
+  guardianRelationships,
+  institutionMemberships,
+  schoolClasses,
+  sectionOfferings,
+  staff,
+  studentEnrollments,
+  studentPlacements,
+  students,
+  teacherAssignments,
+  users,
+} from '../../db/schema.js';
+import type { PeopleRepository } from './types.js';
+
+export const peopleRepository: PeopleRepository = {
+  async listAvailableStaffUsers(institutionId) {
+    return db
+      .select({ id: users.id, email: users.email, fullName: users.fullName })
+      .from(institutionMemberships)
+      .innerJoin(users, eq(users.id, institutionMemberships.userId))
+      .leftJoin(
+        staff,
+        and(
+          eq(staff.institutionId, institutionMemberships.institutionId),
+          eq(staff.userId, institutionMemberships.userId),
+        ),
+      )
+      .where(
+        and(
+          eq(institutionMemberships.institutionId, institutionId),
+          eq(institutionMemberships.status, 'active'),
+          sql`${institutionMemberships.revokedAt} IS NULL`,
+          eq(users.isActive, true),
+          isNull(staff.id),
+        ),
+      )
+      .orderBy(asc(users.fullName));
+  },
+
+  async listStaff(institutionId) {
+    return db
+      .select({
+        id: staff.id,
+        userId: staff.userId,
+        fullName: staff.fullName,
+        designation: staff.designation,
+        department: staff.department,
+        employmentStatus: staff.employmentStatus,
+        phone: staff.phone,
+        createdAt: staff.createdAt,
+      })
+      .from(staff)
+      .where(eq(staff.institutionId, institutionId))
+      .orderBy(asc(staff.fullName));
+  },
+
+  async createStaff(input) {
+    return db.transaction(async (transaction) => {
+      if (input.userId) {
+        const [membership] = await transaction
+          .select({ id: institutionMemberships.id })
+          .from(institutionMemberships)
+          .where(
+            and(
+              eq(institutionMemberships.institutionId, input.institutionId),
+              eq(institutionMemberships.userId, input.userId),
+              eq(institutionMemberships.status, 'active'),
+              sql`${institutionMemberships.revokedAt} IS NULL`,
+            ),
+          )
+          .limit(1);
+        if (!membership)
+          throw Object.assign(new Error('User is not an active school member'), {
+            code: 'STAFF_USER_MEMBERSHIP_REQUIRED',
+          });
+      }
+      const [record] = await transaction
+        .insert(staff)
+        .values({
+          institutionId: input.institutionId,
+          userId: input.userId,
+          fullName: input.fullName,
+          designation: input.designation,
+          department: input.department,
+          phone: input.phone,
+        })
+        .returning({
+          id: staff.id,
+          userId: staff.userId,
+          fullName: staff.fullName,
+          designation: staff.designation,
+          department: staff.department,
+          employmentStatus: staff.employmentStatus,
+          phone: staff.phone,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'staff.create',
+        resourceType: 'staff',
+        resourceId: record.id,
+        metadata: {
+          userId: record.userId,
+          designation: record.designation,
+          department: record.department,
+        },
+      });
+      return record;
+    });
+  },
+
+  async updateStaff(input) {
+    return db.transaction(async (transaction) => {
+      const [existing] = await transaction
+        .select({
+          id: staff.id,
+          userId: staff.userId,
+          employmentStatus: staff.employmentStatus,
+        })
+        .from(staff)
+        .where(and(eq(staff.institutionId, input.institutionId), eq(staff.id, input.staffId)))
+        .for('update')
+        .limit(1);
+      if (!existing) throw Object.assign(new Error('Staff not found'), { code: 'STAFF_NOT_FOUND' });
+      if (Object.hasOwn(input, 'userId') && input.userId !== existing.userId) {
+        const [activeAssignment] = await transaction
+          .select({ id: teacherAssignments.id })
+          .from(teacherAssignments)
+          .where(
+            and(
+              eq(teacherAssignments.institutionId, input.institutionId),
+              eq(teacherAssignments.staffId, existing.id),
+              or(
+                sql`${teacherAssignments.endsOn} IS NULL`,
+                gte(teacherAssignments.endsOn, new Date().toISOString().slice(0, 10)),
+              ),
+            ),
+          )
+          .limit(1);
+        if (activeAssignment)
+          throw Object.assign(new Error('Staff has assignments'), {
+            code: 'STAFF_HAS_ASSIGNMENTS',
+          });
+      }
+      if (input.userId) {
+        const [membership] = await transaction
+          .select({ id: institutionMemberships.id })
+          .from(institutionMemberships)
+          .where(
+            and(
+              eq(institutionMemberships.institutionId, input.institutionId),
+              eq(institutionMemberships.userId, input.userId),
+              eq(institutionMemberships.status, 'active'),
+              sql`${institutionMemberships.revokedAt} IS NULL`,
+            ),
+          )
+          .limit(1);
+        if (!membership)
+          throw Object.assign(new Error('User is not an active school member'), {
+            code: 'STAFF_USER_MEMBERSHIP_REQUIRED',
+          });
+      }
+      const changes: Record<string, unknown> = {};
+      const changedFields: string[] = [];
+      for (const key of ['userId', 'fullName', 'designation', 'department', 'phone'] as const) {
+        if (input[key] !== undefined) {
+          changes[key] = input[key];
+          changedFields.push(key);
+        }
+      }
+      const [record] = await transaction
+        .update(staff)
+        .set({ ...changes, updatedAt: new Date() })
+        .where(eq(staff.id, existing.id))
+        .returning({
+          id: staff.id,
+          userId: staff.userId,
+          fullName: staff.fullName,
+          designation: staff.designation,
+          department: staff.department,
+          employmentStatus: staff.employmentStatus,
+          phone: staff.phone,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'staff.update',
+        resourceType: 'staff',
+        resourceId: record.id,
+        metadata: { changedFields },
+      });
+      return record;
+    });
+  },
+
+  async archiveStaff(input) {
+    return db.transaction(async (transaction) => {
+      const [record] = await transaction
+        .select({ id: staff.id, employmentStatus: staff.employmentStatus })
+        .from(staff)
+        .where(and(eq(staff.institutionId, input.institutionId), eq(staff.id, input.staffId)))
+        .for('update')
+        .limit(1);
+      if (!record) throw Object.assign(new Error('Staff not found'), { code: 'STAFF_NOT_FOUND' });
+      if (record.employmentStatus !== 'active')
+        throw Object.assign(new Error('Staff not active'), { code: 'STAFF_NOT_ACTIVE' });
+      const futureAssignments = await transaction
+        .select({ id: teacherAssignments.id })
+        .from(teacherAssignments)
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.staffId, record.id),
+            sql`${teacherAssignments.startsOn} > ${input.effectiveDate}`,
+            or(
+              sql`${teacherAssignments.endsOn} IS NULL`,
+              sql`${teacherAssignments.endsOn} > ${input.effectiveDate}`,
+            ),
+          ),
+        );
+      if (futureAssignments.length)
+        throw Object.assign(new Error('Future assignments exist'), {
+          code: 'STAFF_FUTURE_ASSIGNMENTS',
+        });
+      await transaction
+        .update(teacherAssignments)
+        .set({ endsOn: input.effectiveDate })
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.staffId, record.id),
+            lte(teacherAssignments.startsOn, input.effectiveDate),
+            or(
+              sql`${teacherAssignments.endsOn} IS NULL`,
+              sql`${teacherAssignments.endsOn} > ${input.effectiveDate}`,
+            ),
+          ),
+        );
+      const [updated] = await transaction
+        .update(staff)
+        .set({ employmentStatus: 'inactive', updatedAt: new Date() })
+        .where(eq(staff.id, record.id))
+        .returning({
+          id: staff.id,
+          fullName: staff.fullName,
+          employmentStatus: staff.employmentStatus,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'staff.archive',
+        resourceType: 'staff',
+        resourceId: updated.id,
+        metadata: { effectiveDate: input.effectiveDate },
+      });
+      return updated;
+    });
+  },
+
+  async listTeacherAssignments(institutionId, staffId) {
+    const filters = [eq(teacherAssignments.institutionId, institutionId)];
+    if (staffId) filters.push(eq(teacherAssignments.staffId, staffId));
+    return db
+      .select({
+        id: teacherAssignments.id,
+        staffId: teacherAssignments.staffId,
+        staffName: staff.fullName,
+        userId: staff.userId,
+        designation: staff.designation,
+        classOfferingId: teacherAssignments.classOfferingId,
+        className: schoolClasses.name,
+        academicSessionId: classOfferings.academicSessionId,
+        sectionOfferingId: teacherAssignments.sectionOfferingId,
+        sectionLabel: sectionOfferings.label,
+        startsOn: teacherAssignments.startsOn,
+        endsOn: teacherAssignments.endsOn,
+      })
+      .from(teacherAssignments)
+      .innerJoin(
+        staff,
+        and(
+          eq(staff.institutionId, teacherAssignments.institutionId),
+          eq(staff.id, teacherAssignments.staffId),
+        ),
+      )
+      .innerJoin(
+        classOfferings,
+        and(
+          eq(classOfferings.institutionId, teacherAssignments.institutionId),
+          eq(classOfferings.id, teacherAssignments.classOfferingId),
+        ),
+      )
+      .innerJoin(
+        schoolClasses,
+        and(
+          eq(schoolClasses.institutionId, classOfferings.institutionId),
+          eq(schoolClasses.id, classOfferings.schoolClassId),
+        ),
+      )
+      .leftJoin(
+        sectionOfferings,
+        and(
+          eq(sectionOfferings.institutionId, teacherAssignments.institutionId),
+          eq(sectionOfferings.id, teacherAssignments.sectionOfferingId),
+        ),
+      )
+      .where(and(...filters))
+      .orderBy(asc(staff.fullName), asc(teacherAssignments.startsOn));
+  },
+
+  async createTeacherAssignment(input) {
+    return db.transaction(async (transaction) => {
+      const [teacher] = await transaction
+        .select({
+          id: staff.id,
+          userId: staff.userId,
+          employmentStatus: staff.employmentStatus,
+        })
+        .from(staff)
+        .where(and(eq(staff.institutionId, input.institutionId), eq(staff.id, input.staffId)))
+        .for('share')
+        .limit(1);
+      if (!teacher || !teacher.userId || teacher.employmentStatus !== 'active')
+        throw Object.assign(new Error('Active linked teacher not found'), {
+          code: 'TEACHER_STAFF_NOT_ASSIGNABLE',
+        });
+      const [offering] = await transaction
+        .select({
+          id: classOfferings.id,
+          schoolClassId: classOfferings.schoolClassId,
+          sectionsEnabled: classOfferings.sectionsEnabled,
+          sessionStartsOn: academicSessions.startsOn,
+          sessionEndsOn: academicSessions.endsOn,
+        })
+        .from(classOfferings)
+        .innerJoin(
+          academicSessions,
+          and(
+            eq(academicSessions.institutionId, classOfferings.institutionId),
+            eq(academicSessions.id, classOfferings.academicSessionId),
+          ),
+        )
+        .where(
+          and(
+            eq(classOfferings.institutionId, input.institutionId),
+            eq(classOfferings.id, input.classOfferingId),
+          ),
+        )
+        .for('share')
+        .limit(1);
+      if (!offering)
+        throw Object.assign(new Error('Class offering not found'), {
+          code: 'CLASS_OFFERING_NOT_FOUND',
+        });
+      if (
+        input.startsOn < offering.sessionStartsOn ||
+        input.startsOn > offering.sessionEndsOn ||
+        (input.endsOn && input.endsOn > offering.sessionEndsOn)
+      )
+        throw Object.assign(new Error('Dates outside session'), {
+          code: 'TEACHER_ASSIGNMENT_DATE_OUTSIDE_SESSION',
+        });
+      if (offering.sectionsEnabled && !input.sectionOfferingId)
+        throw Object.assign(new Error('Section required'), {
+          code: 'TEACHER_ASSIGNMENT_SECTION_REQUIRED',
+        });
+      if (!offering.sectionsEnabled && input.sectionOfferingId)
+        throw Object.assign(new Error('Sections disabled'), {
+          code: 'TEACHER_ASSIGNMENT_SECTIONS_DISABLED',
+        });
+      if (input.sectionOfferingId) {
+        const [section] = await transaction
+          .select({ id: sectionOfferings.id })
+          .from(sectionOfferings)
+          .where(
+            and(
+              eq(sectionOfferings.institutionId, input.institutionId),
+              eq(sectionOfferings.id, input.sectionOfferingId),
+              eq(sectionOfferings.classOfferingId, offering.id),
+            ),
+          )
+          .limit(1);
+        if (!section)
+          throw Object.assign(new Error('Section not found'), {
+            code: 'SECTION_OFFERING_NOT_FOUND',
+          });
+      }
+      const [assignment] = await transaction
+        .insert(teacherAssignments)
+        .values({
+          institutionId: input.institutionId,
+          staffId: teacher.id,
+          classOfferingId: offering.id,
+          sectionOfferingId: input.sectionOfferingId ?? null,
+          sectionsEnabled: offering.sectionsEnabled,
+          startsOn: input.startsOn,
+          endsOn: input.endsOn,
+          createdByUserId: input.actorUserId,
+        })
+        .returning({
+          id: teacherAssignments.id,
+          staffId: teacherAssignments.staffId,
+          classOfferingId: teacherAssignments.classOfferingId,
+          sectionOfferingId: teacherAssignments.sectionOfferingId,
+          startsOn: teacherAssignments.startsOn,
+          endsOn: teacherAssignments.endsOn,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'teacher_assignment.create',
+        resourceType: 'teacher_assignment',
+        resourceId: assignment.id,
+        metadata: {
+          staffId: assignment.staffId,
+          classOfferingId: assignment.classOfferingId,
+          sectionOfferingId: assignment.sectionOfferingId,
+          startsOn: assignment.startsOn,
+          endsOn: assignment.endsOn,
+        },
+      });
+      return assignment;
+    });
+  },
+
+  async endTeacherAssignment(input) {
+    return db.transaction(async (transaction) => {
+      const [assignment] = await transaction
+        .select({
+          id: teacherAssignments.id,
+          startsOn: teacherAssignments.startsOn,
+          endsOn: teacherAssignments.endsOn,
+        })
+        .from(teacherAssignments)
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.id, input.assignmentId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!assignment)
+        throw Object.assign(new Error('Assignment not found'), {
+          code: 'TEACHER_ASSIGNMENT_NOT_FOUND',
+        });
+      if (
+        input.endsOn < assignment.startsOn ||
+        (assignment.endsOn && input.endsOn > assignment.endsOn)
+      )
+        throw Object.assign(new Error('Invalid assignment end date'), {
+          code: 'TEACHER_ASSIGNMENT_END_DATE_INVALID',
+        });
+      const [result] = await transaction
+        .update(teacherAssignments)
+        .set({ endsOn: input.endsOn })
+        .where(eq(teacherAssignments.id, assignment.id))
+        .returning({ id: teacherAssignments.id, endsOn: teacherAssignments.endsOn });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'teacher_assignment.end',
+        resourceType: 'teacher_assignment',
+        resourceId: assignment.id,
+        metadata: { endsOn: result.endsOn },
+      });
+      return result;
+    });
+  },
+
+  async createStudent(input) {
+    return db.transaction(async (transaction) => {
+      const [offering] = await transaction
+        .select({
+          id: classOfferings.id,
+          schoolClassId: classOfferings.schoolClassId,
+          academicSessionId: classOfferings.academicSessionId,
+          sectionsEnabled: classOfferings.sectionsEnabled,
+          sessionStartsOn: academicSessions.startsOn,
+          sessionEndsOn: academicSessions.endsOn,
+          sessionStatus: academicSessions.status,
+        })
+        .from(classOfferings)
+        .innerJoin(
+          academicSessions,
+          and(
+            eq(academicSessions.institutionId, classOfferings.institutionId),
+            eq(academicSessions.id, classOfferings.academicSessionId),
+          ),
+        )
+        .where(
+          and(
+            eq(classOfferings.institutionId, input.institutionId),
+            eq(classOfferings.id, input.classOfferingId),
+            eq(classOfferings.academicSessionId, input.academicSessionId),
+          ),
+        )
+        .for('share')
+        .limit(1);
+
+      if (!offering)
+        throw Object.assign(new Error('Offering not found'), {
+          code: 'CLASS_OFFERING_NOT_FOUND',
+        });
+      if (offering.sessionStatus === 'archived' || offering.sessionStatus === 'completed') {
+        throw Object.assign(new Error('Session is closed'), {
+          code: 'ACADEMIC_SESSION_CLOSED',
+        });
+      }
+      if (
+        input.placementStartsOn < offering.sessionStartsOn ||
+        input.placementStartsOn > offering.sessionEndsOn
+      ) {
+        throw Object.assign(new Error('Dates outside academic session'), {
+          code: 'DATE_OUTSIDE_ACADEMIC_SESSION',
+        });
+      }
+      if (offering.sectionsEnabled && !input.sectionOfferingId) {
+        throw Object.assign(new Error('Section required'), { code: 'SECTION_REQUIRED' });
+      }
+      if (!offering.sectionsEnabled && input.sectionOfferingId) {
+        throw Object.assign(new Error('Sections disabled'), { code: 'SECTIONS_DISABLED' });
+      }
+
+      let sectionOffering: { id: string } | undefined;
+      if (input.sectionOfferingId) {
+        const [section] = await transaction
+          .select({ id: sectionOfferings.id })
+          .from(sectionOfferings)
+          .where(
+            and(
+              eq(sectionOfferings.institutionId, input.institutionId),
+              eq(sectionOfferings.id, input.sectionOfferingId),
+              eq(sectionOfferings.classOfferingId, offering.id),
+              eq(sectionOfferings.schoolClassId, offering.schoolClassId),
+              eq(sectionOfferings.academicSessionId, offering.academicSessionId),
+            ),
+          )
+          .limit(1);
+        if (!section)
+          throw Object.assign(new Error('Section offering not found'), {
+            code: 'SECTION_OFFERING_NOT_FOUND',
+          });
+        sectionOffering = section;
+      }
+
+      const [student] = await transaction
+        .insert(students)
+        .values({
+          institutionId: input.institutionId,
+          admissionNumber: input.admissionNumber,
+          fullName: input.fullName,
+          dateOfBirth: input.dateOfBirth,
+          admissionDate: input.admissionDate,
+        })
+        .returning({
+          id: students.id,
+          admissionNumber: students.admissionNumber,
+          fullName: students.fullName,
+          dateOfBirth: students.dateOfBirth,
+          admissionDate: students.admissionDate,
+          status: students.status,
+          createdAt: students.createdAt,
+        });
+
+      const [enrollment] = await transaction
+        .insert(studentEnrollments)
+        .values({
+          institutionId: input.institutionId,
+          studentId: student.id,
+          classOfferingId: offering.id,
+          schoolClassId: offering.schoolClassId,
+          academicSessionId: offering.academicSessionId,
+          startsOn: input.placementStartsOn,
+          createdByUserId: input.actorUserId,
+        })
+        .returning({ id: studentEnrollments.id, status: studentEnrollments.status });
+
+      const [placement] = await transaction
+        .insert(studentPlacements)
+        .values({
+          institutionId: input.institutionId,
+          studentEnrollmentId: enrollment.id,
+          studentId: student.id,
+          classOfferingId: offering.id,
+          schoolClassId: offering.schoolClassId,
+          academicSessionId: offering.academicSessionId,
+          sectionOfferingId: sectionOffering?.id,
+          sectionsEnabled: offering.sectionsEnabled,
+          startsOn: input.placementStartsOn,
+          approvedByUserId: input.actorUserId,
+        })
+        .returning({ id: studentPlacements.id });
+
+      let guardian: { id: string; fullName: string } | undefined;
+      if (input.guardian) {
+        const [contact] = await transaction
+          .insert(guardianContacts)
+          .values({
+            institutionId: input.institutionId,
+            fullName: input.guardian.fullName,
+            phone: input.guardian.phone,
+            email: input.guardian.email,
+          })
+          .returning({ id: guardianContacts.id, fullName: guardianContacts.fullName });
+        await transaction.insert(guardianRelationships).values({
+          institutionId: input.institutionId,
+          studentId: student.id,
+          guardianContactId: contact.id,
+          relationship: input.guardian.relationship,
+          isPrimary: true,
+        });
+        guardian = contact;
+      }
+
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.admit',
+        resourceType: 'student',
+        resourceId: student.id,
+        metadata: {
+          enrollmentId: enrollment.id,
+          placementId: placement.id,
+          academicSessionId: offering.academicSessionId,
+          classOfferingId: offering.id,
+          sectionOfferingId: sectionOffering?.id ?? null,
+          guardianLinked: Boolean(guardian),
+        },
+      });
+
+      return { ...student, enrollment, placement, guardian: guardian ?? null };
+    });
+  },
+
+  async listStudents(input) {
+    const { institutionId, q, academicSessionId, classOfferingId, status, page, pageSize } = input;
+    const filters = [eq(students.institutionId, institutionId)];
+    if (status) filters.push(eq(students.status, status));
+    if (q)
+      filters.push(
+        or(ilike(students.fullName, `%${q}%`), ilike(students.admissionNumber, `%${q}%`))!,
+      );
+    if (academicSessionId)
+      filters.push(eq(studentEnrollments.academicSessionId, academicSessionId));
+    if (classOfferingId) filters.push(eq(studentEnrollments.classOfferingId, classOfferingId));
+
+    const rows = await db
+      .select({
+        id: students.id,
+        admissionNumber: students.admissionNumber,
+        fullName: students.fullName,
+        dateOfBirth: students.dateOfBirth,
+        admissionDate: students.admissionDate,
+        status: students.status,
+        enrollmentId: studentEnrollments.id,
+        academicSessionId: studentEnrollments.academicSessionId,
+        classOfferingId: studentEnrollments.classOfferingId,
+        schoolClassId: studentEnrollments.schoolClassId,
+        className: schoolClasses.name,
+        enrollmentStatus: studentEnrollments.status,
+        sectionOfferingId: studentPlacements.sectionOfferingId,
+        sectionLabel: sectionOfferings.label,
+      })
+      .from(students)
+      .leftJoin(
+        studentEnrollments,
+        and(
+          eq(studentEnrollments.institutionId, students.institutionId),
+          eq(studentEnrollments.studentId, students.id),
+          ...(academicSessionId
+            ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
+            : []),
+          ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
+        ),
+      )
+      .leftJoin(
+        schoolClasses,
+        and(
+          eq(schoolClasses.institutionId, studentEnrollments.institutionId),
+          eq(schoolClasses.id, studentEnrollments.schoolClassId),
+        ),
+      )
+      .leftJoin(
+        studentPlacements,
+        and(
+          eq(studentPlacements.institutionId, studentEnrollments.institutionId),
+          eq(studentPlacements.studentEnrollmentId, studentEnrollments.id),
+          sql`${studentPlacements.endsOn} IS NULL`,
+        ),
+      )
+      .leftJoin(
+        sectionOfferings,
+        and(
+          eq(sectionOfferings.institutionId, studentPlacements.institutionId),
+          eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
+        ),
+      )
+      .where(and(...filters))
+      .orderBy(asc(students.fullName), asc(students.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(distinct ${students.id})::int` })
+      .from(students)
+      .leftJoin(
+        studentEnrollments,
+        and(
+          eq(studentEnrollments.institutionId, students.institutionId),
+          eq(studentEnrollments.studentId, students.id),
+          ...(academicSessionId
+            ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
+            : []),
+          ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
+        ),
+      )
+      .where(and(...filters));
+
+    return { rows, total: count };
+  },
+
+  async getStudentDetail(institutionId, studentId, includeGuardians) {
+    const [student] = await db
+      .select({
+        id: students.id,
+        admissionNumber: students.admissionNumber,
+        fullName: students.fullName,
+        dateOfBirth: students.dateOfBirth,
+        admissionDate: students.admissionDate,
+        status: students.status,
+        createdAt: students.createdAt,
+        updatedAt: students.updatedAt,
+      })
+      .from(students)
+      .where(and(eq(students.institutionId, institutionId), eq(students.id, studentId)))
+      .limit(1);
+    if (!student) return undefined;
+
+    const enrollments = await db
+      .select({
+        id: studentEnrollments.id,
+        academicSessionId: studentEnrollments.academicSessionId,
+        academicSessionName: academicSessions.name,
+        classOfferingId: studentEnrollments.classOfferingId,
+        className: schoolClasses.name,
+        status: studentEnrollments.status,
+        startsOn: studentEnrollments.startsOn,
+        endsOn: studentEnrollments.endsOn,
+        placementId: studentPlacements.id,
+        sectionOfferingId: studentPlacements.sectionOfferingId,
+        sectionLabel: sectionOfferings.label,
+        placementStartsOn: studentPlacements.startsOn,
+        placementEndsOn: studentPlacements.endsOn,
+      })
+      .from(studentEnrollments)
+      .innerJoin(
+        academicSessions,
+        and(
+          eq(academicSessions.institutionId, studentEnrollments.institutionId),
+          eq(academicSessions.id, studentEnrollments.academicSessionId),
+        ),
+      )
+      .innerJoin(
+        schoolClasses,
+        and(
+          eq(schoolClasses.institutionId, studentEnrollments.institutionId),
+          eq(schoolClasses.id, studentEnrollments.schoolClassId),
+        ),
+      )
+      .leftJoin(
+        studentPlacements,
+        and(
+          eq(studentPlacements.institutionId, studentEnrollments.institutionId),
+          eq(studentPlacements.studentEnrollmentId, studentEnrollments.id),
+        ),
+      )
+      .leftJoin(
+        sectionOfferings,
+        and(
+          eq(sectionOfferings.institutionId, studentPlacements.institutionId),
+          eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
+        ),
+      )
+      .where(
+        and(
+          eq(studentEnrollments.institutionId, institutionId),
+          eq(studentEnrollments.studentId, student.id),
+        ),
+      )
+      .orderBy(desc(studentEnrollments.startsOn), desc(studentPlacements.startsOn));
+
+    const guardians = includeGuardians
+      ? await db
+          .select({
+            relationshipId: guardianRelationships.id,
+            relationship: guardianRelationships.relationship,
+            isPrimary: guardianRelationships.isPrimary,
+            verifiedAt: guardianRelationships.verifiedAt,
+            id: guardianContacts.id,
+            fullName: guardianContacts.fullName,
+            phone: guardianContacts.phone,
+            email: guardianContacts.email,
+          })
+          .from(guardianRelationships)
+          .innerJoin(
+            guardianContacts,
+            and(
+              eq(guardianContacts.institutionId, guardianRelationships.institutionId),
+              eq(guardianContacts.id, guardianRelationships.guardianContactId),
+            ),
+          )
+          .where(
+            and(
+              eq(guardianRelationships.institutionId, institutionId),
+              eq(guardianRelationships.studentId, student.id),
+            ),
+          )
+          .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName))
+      : [];
+
+    return { ...student, enrollments, guardians };
+  },
+
+  async listStudentGuardians(institutionId, studentId) {
+    const [student] = await db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(eq(students.institutionId, institutionId), eq(students.id, studentId)))
+      .limit(1);
+    if (!student) return undefined;
+
+    return db
+      .select({
+        relationshipId: guardianRelationships.id,
+        relationship: guardianRelationships.relationship,
+        isPrimary: guardianRelationships.isPrimary,
+        verifiedAt: guardianRelationships.verifiedAt,
+        id: guardianContacts.id,
+        fullName: guardianContacts.fullName,
+        phone: guardianContacts.phone,
+        email: guardianContacts.email,
+      })
+      .from(guardianRelationships)
+      .innerJoin(
+        guardianContacts,
+        and(
+          eq(guardianContacts.institutionId, guardianRelationships.institutionId),
+          eq(guardianContacts.id, guardianRelationships.guardianContactId),
+        ),
+      )
+      .where(
+        and(
+          eq(guardianRelationships.institutionId, institutionId),
+          eq(guardianRelationships.studentId, student.id),
+        ),
+      )
+      .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName));
+  },
+
+  async attachGuardian(input) {
+    return db.transaction(async (transaction) => {
+      const [student] = await transaction
+        .select({ id: students.id })
+        .from(students)
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .for('update')
+        .limit(1);
+      if (!student) return undefined;
+
+      if (input.isPrimary) {
+        await transaction
+          .update(guardianRelationships)
+          .set({ isPrimary: false })
+          .where(
+            and(
+              eq(guardianRelationships.institutionId, input.institutionId),
+              eq(guardianRelationships.studentId, student.id),
+              eq(guardianRelationships.isPrimary, true),
+            ),
+          );
+      }
+
+      const [contact] = await transaction
+        .insert(guardianContacts)
+        .values({
+          institutionId: input.institutionId,
+          fullName: input.fullName,
+          phone: input.phone,
+          email: input.email,
+        })
+        .returning({
+          id: guardianContacts.id,
+          fullName: guardianContacts.fullName,
+          phone: guardianContacts.phone,
+          email: guardianContacts.email,
+        });
+      const [relationship] = await transaction
+        .insert(guardianRelationships)
+        .values({
+          institutionId: input.institutionId,
+          studentId: student.id,
+          guardianContactId: contact.id,
+          relationship: input.relationship,
+          isPrimary: input.isPrimary,
+        })
+        .returning({
+          id: guardianRelationships.id,
+          relationship: guardianRelationships.relationship,
+          isPrimary: guardianRelationships.isPrimary,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'guardian.attach',
+        resourceType: 'student',
+        resourceId: student.id,
+        metadata: {
+          guardianContactId: contact.id,
+          relationshipId: relationship.id,
+          isPrimary: relationship.isPrimary,
+        },
+      });
+      return { ...contact, ...relationship };
+    });
+  },
+
+  async updateStudent(input) {
+    return db.transaction(async (transaction) => {
+      const changes: Record<string, unknown> = {};
+      const changedFields: string[] = [];
+      for (const key of ['admissionNumber', 'fullName', 'dateOfBirth'] as const) {
+        if (input[key] !== undefined) {
+          changes[key] = input[key];
+          changedFields.push(key);
+        }
+      }
+      const [student] = await transaction
+        .update(students)
+        .set({
+          ...changes,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .returning({
+          id: students.id,
+          admissionNumber: students.admissionNumber,
+          fullName: students.fullName,
+          dateOfBirth: students.dateOfBirth,
+          admissionDate: students.admissionDate,
+          status: students.status,
+          updatedAt: students.updatedAt,
+        });
+      if (!student) return undefined;
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.update',
+        resourceType: 'student',
+        resourceId: student.id,
+        metadata: { changedFields },
+      });
+      return student;
+    });
+  },
+
+  async archiveStudent(input) {
+    return db.transaction(async (transaction) => {
+      const [student] = await transaction
+        .select({ id: students.id, fullName: students.fullName, status: students.status })
+        .from(students)
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .for('update')
+        .limit(1);
+      if (!student) return undefined;
+      if (student.status !== 'active')
+        throw Object.assign(new Error('Student is already inactive'), {
+          code: 'STUDENT_NOT_ACTIVE',
+        });
+
+      const activeEnrollments = await transaction
+        .select({ id: studentEnrollments.id, startsOn: studentEnrollments.startsOn })
+        .from(studentEnrollments)
+        .where(
+          and(
+            eq(studentEnrollments.institutionId, input.institutionId),
+            eq(studentEnrollments.studentId, student.id),
+            eq(studentEnrollments.status, 'active'),
+            sql`${studentEnrollments.endsOn} IS NULL`,
+          ),
+        )
+        .for('update');
+      const currentPlacements = await transaction
+        .select({ id: studentPlacements.id, startsOn: studentPlacements.startsOn })
+        .from(studentPlacements)
+        .where(
+          and(
+            eq(studentPlacements.institutionId, input.institutionId),
+            eq(studentPlacements.studentId, student.id),
+            sql`${studentPlacements.endsOn} IS NULL`,
+          ),
+        )
+        .for('update');
+      if (
+        activeEnrollments.some((enrollment) => input.effectiveDate < enrollment.startsOn) ||
+        currentPlacements.some((placement) => input.effectiveDate < placement.startsOn)
+      ) {
+        throw Object.assign(new Error('Archive date precedes active enrollment or placement'), {
+          code: 'ARCHIVE_DATE_BEFORE_ENROLLMENT',
+        });
+      }
+
+      await transaction
+        .update(studentEnrollments)
+        .set({ status: 'withdrawn', endsOn: input.effectiveDate })
+        .where(
+          and(
+            eq(studentEnrollments.institutionId, input.institutionId),
+            eq(studentEnrollments.studentId, student.id),
+            eq(studentEnrollments.status, 'active'),
+            sql`${studentEnrollments.endsOn} IS NULL`,
+          ),
+        );
+      await transaction
+        .update(studentPlacements)
+        .set({ endsOn: input.effectiveDate })
+        .where(
+          and(
+            eq(studentPlacements.institutionId, input.institutionId),
+            eq(studentPlacements.studentId, student.id),
+            sql`${studentPlacements.endsOn} IS NULL`,
+          ),
+        );
+
+      const [updated] = await transaction
+        .update(students)
+        .set({ status: 'inactive', updatedAt: new Date() })
+        .where(and(eq(students.institutionId, input.institutionId), eq(students.id, student.id)))
+        .returning({ id: students.id, fullName: students.fullName, status: students.status });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.archive',
+        resourceType: 'student',
+        resourceId: student.id,
+        metadata: {
+          status: updated.status,
+          effectiveDate: input.effectiveDate,
+          closedEnrollmentCount: activeEnrollments.length,
+        },
+      });
+      return updated;
+    });
+  },
+};

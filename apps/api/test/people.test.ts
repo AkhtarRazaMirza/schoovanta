@@ -1,6 +1,240 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import express, { type Express } from 'express';
 import request from 'supertest';
 import { createServer } from '../src/config/server.js';
+import { createErrorHandler } from '../src/http/error-handler.js';
+import { hashSessionToken } from '../src/modules/auth/password.js';
+import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
+import { createPeopleRouter } from '../src/modules/people/router.js';
+import type { PeopleRepository } from '../src/modules/people/types.js';
+
+const UUID_SESSION = '11111111-1111-4111-8111-111111111111';
+const UUID_CLASS_OFFERING = '22222222-2222-4222-8222-222222222222';
+const UUID_SECTION_OFFERING = '33333333-3333-4333-8333-333333333333';
+const UUID_STUDENT = '44444444-4444-4444-8444-444444444444';
+const UUID_ENROLLMENT = '55555555-5555-4555-8555-555555555555';
+const UUID_PLACEMENT = '66666666-6666-4666-8666-666666666666';
+const UUID_GUARDIAN = '77777777-7777-4777-8777-777777777777';
+
+const alphaAdminContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['school_administrator'],
+  permissions: [
+    'student.read',
+    'student.create',
+    'student.update',
+    'student.archive',
+    'guardian.read',
+    'guardian.create',
+  ],
+};
+
+const alphaNoGuardianContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['teacher'],
+  permissions: ['student.read', 'student.create'],
+};
+
+const alphaAccountantContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['accountant'],
+  permissions: ['student.read.financial'],
+};
+
+const betaAdminContext: InstitutionAuthContext = {
+  id: 'inst-beta',
+  name: 'Beta Academy',
+  slug: 'school-beta',
+  timezone: 'Asia/Kolkata',
+  roles: ['school_administrator'],
+  permissions: ['student.read', 'student.create', 'guardian.read'],
+};
+
+function createMockAuthRepository(): AuthRepository {
+  return {
+    findUserByEmail: vi.fn(async () => undefined),
+    findInstitutionContext: vi.fn(async (userId: string, slug: string) => {
+      if (userId === 'user-alpha-admin' && slug === 'school-alpha') return alphaAdminContext;
+      if (userId === 'user-alpha-teacher' && slug === 'school-alpha') return alphaNoGuardianContext;
+      if (userId === 'user-alpha-accountant' && slug === 'school-alpha')
+        return alphaAccountantContext;
+      if (userId === 'user-beta-admin' && slug === 'school-beta') return betaAdminContext;
+      return undefined;
+    }),
+    findSession: vi.fn(async (tokenHash: string) => {
+      const sessions: Record<
+        string,
+        { id: string; userId: string; email: string; fullName: string }
+      > = {
+        [hashSessionToken('alpha-admin-token')]: {
+          id: 'sess-alpha-admin',
+          userId: 'user-alpha-admin',
+          email: 'admin@alpha.test',
+          fullName: 'Alpha Admin',
+        },
+        [hashSessionToken('alpha-teacher-token')]: {
+          id: 'sess-alpha-teacher',
+          userId: 'user-alpha-teacher',
+          email: 'teacher@alpha.test',
+          fullName: 'Alpha Teacher',
+        },
+        [hashSessionToken('alpha-accountant-token')]: {
+          id: 'sess-alpha-accountant',
+          userId: 'user-alpha-accountant',
+          email: 'accountant@alpha.test',
+          fullName: 'Alpha Accountant',
+        },
+        [hashSessionToken('beta-admin-token')]: {
+          id: 'sess-beta-admin',
+          userId: 'user-beta-admin',
+          email: 'admin@beta.test',
+          fullName: 'Beta Admin',
+        },
+      };
+      const match = sessions[tokenHash];
+      if (!match) return undefined;
+      return { ...match, expiresAt: new Date(Date.now() + 60_000), revokedAt: null };
+    }),
+    createSession: vi.fn(async () => undefined),
+    revokeSession: vi.fn(async () => undefined),
+    createPasswordResetToken: vi.fn(async () => undefined),
+    findPasswordResetToken: vi.fn(async () => undefined),
+    completePasswordReset: vi.fn(async () => false),
+  };
+}
+
+function createMockPeopleRepository(): PeopleRepository {
+  return {
+    listAvailableStaffUsers: vi.fn(async () => []),
+    listStaff: vi.fn(async () => []),
+    createStaff: vi.fn(async (input) => ({
+      id: UUID_STUDENT,
+      userId: input.userId ?? null,
+      fullName: input.fullName,
+      designation: input.designation ?? null,
+      department: input.department ?? null,
+      employmentStatus: 'active',
+      phone: input.phone ?? null,
+    })),
+    updateStaff: vi.fn(async () => ({
+      id: UUID_STUDENT,
+      userId: null,
+      fullName: 'Updated Staff',
+      designation: null,
+      department: null,
+      employmentStatus: 'active',
+      phone: null,
+    })),
+    archiveStaff: vi.fn(async () => ({
+      id: UUID_STUDENT,
+      fullName: 'Archived Staff',
+      employmentStatus: 'inactive',
+    })),
+    listTeacherAssignments: vi.fn(async () => []),
+    createTeacherAssignment: vi.fn(async (input) => ({
+      id: UUID_ENROLLMENT,
+      staffId: input.staffId,
+      classOfferingId: input.classOfferingId,
+      sectionOfferingId: input.sectionOfferingId ?? null,
+      startsOn: input.startsOn,
+      endsOn: input.endsOn ?? null,
+    })),
+    endTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      endsOn: input.endsOn,
+    })),
+    createStudent: vi.fn(async (input) => ({
+      id: UUID_STUDENT,
+      admissionNumber: input.admissionNumber ?? null,
+      fullName: input.fullName,
+      dateOfBirth: input.dateOfBirth ?? null,
+      admissionDate: input.admissionDate,
+      status: 'active',
+      createdAt: new Date('2026-04-01T00:00:00.000Z'),
+      enrollment: { id: UUID_ENROLLMENT, status: 'active' },
+      placement: { id: UUID_PLACEMENT },
+      guardian: input.guardian ? { id: UUID_GUARDIAN, fullName: input.guardian.fullName } : null,
+    })),
+    listStudents: vi.fn(async (input) => ({
+      rows: [
+        {
+          id: UUID_STUDENT,
+          admissionNumber: 'ADM-001',
+          fullName: input.institutionId === 'inst-beta' ? 'Beta Student' : 'Alpha Student',
+          dateOfBirth: '2016-05-01',
+          admissionDate: '2026-04-01',
+          status: 'active',
+          enrollmentId: UUID_ENROLLMENT,
+          academicSessionId: UUID_SESSION,
+          classOfferingId: UUID_CLASS_OFFERING,
+          schoolClassId: UUID_CLASS_OFFERING,
+          className: 'Class 1',
+          enrollmentStatus: 'active',
+          sectionOfferingId: UUID_SECTION_OFFERING,
+          sectionLabel: 'A',
+        },
+      ],
+      total: 1,
+    })),
+    getStudentDetail: vi.fn(async (_institutionId, studentId, includeGuardians) => ({
+      id: studentId,
+      admissionNumber: 'ADM-001',
+      fullName: 'Alpha Student',
+      dateOfBirth: '2016-05-01',
+      admissionDate: '2026-04-01',
+      status: 'active',
+      createdAt: new Date('2026-04-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-04-01T00:00:00.000Z'),
+      enrollments: [],
+      guardians: includeGuardians
+        ? [
+            {
+              relationshipId: UUID_GUARDIAN,
+              relationship: 'Mother',
+              isPrimary: true,
+              verifiedAt: null,
+              id: UUID_GUARDIAN,
+              fullName: 'Parent One',
+              phone: '+919999999999',
+              email: 'parent@alpha.test',
+            },
+          ]
+        : [],
+    })),
+    listStudentGuardians: vi.fn(async () => []),
+    attachGuardian: vi.fn(async (input) => ({
+      id: UUID_GUARDIAN,
+      fullName: input.fullName,
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+      relationship: input.relationship,
+      isPrimary: input.isPrimary,
+    })),
+    updateStudent: vi.fn(async (input) => ({
+      id: input.studentId,
+      admissionNumber: input.admissionNumber ?? 'ADM-001',
+      fullName: input.fullName ?? 'Alpha Student',
+      dateOfBirth: input.dateOfBirth ?? '2016-05-01',
+      admissionDate: '2026-04-01',
+      status: 'active',
+      updatedAt: new Date('2026-04-02T00:00:00.000Z'),
+    })),
+    archiveStudent: vi.fn(async (input) => ({
+      id: input.studentId,
+      fullName: 'Alpha Student',
+      status: 'inactive',
+    })),
+  };
+}
 
 describe('student and guardian API access controls', () => {
   const app = createServer();
@@ -33,5 +267,168 @@ describe('student and guardian API access controls', () => {
       .send({ effectiveDate: '2026-12-16' });
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
+  });
+});
+
+describe('student and guardian unit-level authorization and tenant context', () => {
+  let authRepo: AuthRepository;
+  let peopleRepo: PeopleRepository;
+  let app: Express;
+
+  beforeEach(() => {
+    authRepo = createMockAuthRepository();
+    peopleRepo = createMockPeopleRepository();
+    app = express();
+    app.use(express.json());
+    app.use('/api/v1/people', createPeopleRouter(peopleRepo, authRepo));
+    app.use(createErrorHandler());
+  });
+
+  it('denies cross-tenant student listing and derives institutionId per tenant', async () => {
+    const denied = await request(app)
+      .get('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-beta');
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('INSTITUTION_ACCESS_DENIED');
+    expect(peopleRepo.listStudents).not.toHaveBeenCalled();
+
+    const alpha = await request(app)
+      .get('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-alpha');
+    const beta = await request(app)
+      .get('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=beta-admin-token')
+      .set('x-institution-slug', 'school-beta');
+
+    expect(alpha.status).toBe(200);
+    expect(alpha.body.data[0].fullName).toBe('Alpha Student');
+    expect(beta.status).toBe(200);
+    expect(beta.body.data[0].fullName).toBe('Beta Student');
+    expect(peopleRepo.listStudents).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ institutionId: 'inst-alpha' }),
+    );
+    expect(peopleRepo.listStudents).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ institutionId: 'inst-beta' }),
+    );
+  });
+
+  it('enforces student.read, guardian.read, student.update, and student.archive RBAC', async () => {
+    const deniedList = await request(app)
+      .get('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-accountant-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(deniedList.status).toBe(403);
+    expect(deniedList.body.error.code).toBe('FORBIDDEN');
+
+    const deniedGuardians = await request(app)
+      .get(`/api/v1/people/students/${UUID_STUDENT}/guardians`)
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(deniedGuardians.status).toBe(403);
+    expect(deniedGuardians.body.error.code).toBe('FORBIDDEN');
+
+    const detailWithoutGuardianPerm = await request(app)
+      .get(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(detailWithoutGuardianPerm.status).toBe(200);
+    expect(detailWithoutGuardianPerm.body.data.guardians).toEqual([]);
+    expect(peopleRepo.getStudentDetail).toHaveBeenCalledWith('inst-alpha', UUID_STUDENT, false);
+
+    const deniedUpdate = await request(app)
+      .patch(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ fullName: 'Changed Name' });
+    expect(deniedUpdate.status).toBe(403);
+
+    const deniedArchive = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-06-01' });
+    expect(deniedArchive.status).toBe(403);
+  });
+
+  it('requires guardian.create permission when admitting a student with guardian details', async () => {
+    const denied = await request(app)
+      .post('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        fullName: 'Aarav Sharma',
+        admissionDate: '2026-04-01',
+        academicSessionId: UUID_SESSION,
+        classOfferingId: UUID_CLASS_OFFERING,
+        placementStartsOn: '2026-04-01',
+        guardian: { fullName: 'Meera Sharma', relationship: 'Mother' },
+      });
+
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('FORBIDDEN');
+    expect(peopleRepo.createStudent).not.toHaveBeenCalled();
+
+    const allowed = await request(app)
+      .post('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        fullName: 'Aarav Sharma',
+        admissionDate: '2026-04-01',
+        academicSessionId: UUID_SESSION,
+        classOfferingId: UUID_CLASS_OFFERING,
+        placementStartsOn: '2026-04-01',
+        guardian: { fullName: 'Meera Sharma', relationship: 'Mother' },
+      });
+
+    expect(allowed.status).toBe(201);
+    expect(peopleRepo.createStudent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        institutionId: 'inst-alpha',
+        actorUserId: 'user-alpha-admin',
+      }),
+    );
+  });
+
+  it('preserves student and guardian error mappings and validation checks', async () => {
+    const invalidDates = await request(app)
+      .post('/api/v1/people/students')
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        fullName: 'Aarav Sharma',
+        admissionDate: '2026-04-10',
+        academicSessionId: UUID_SESSION,
+        classOfferingId: UUID_CLASS_OFFERING,
+        placementStartsOn: '2026-04-01',
+      });
+    expect(invalidDates.status).toBe(400);
+    expect(invalidDates.body.error.code).toBe('VALIDATION_ERROR');
+
+    vi.mocked(peopleRepo.archiveStudent).mockRejectedValueOnce(
+      Object.assign(new Error('before start'), { code: 'ARCHIVE_DATE_BEFORE_ENROLLMENT' }),
+    );
+    const archiveBeforeEnrollment = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-03-01' });
+    expect(archiveBeforeEnrollment.status).toBe(422);
+    expect(archiveBeforeEnrollment.body.error.code).toBe('ARCHIVE_DATE_BEFORE_ENROLLMENT');
+
+    vi.mocked(peopleRepo.updateStudent).mockRejectedValueOnce(
+      Object.assign(new Error('dup'), { code: '23505' }),
+    );
+    const duplicateAdmissionNumber = await request(app)
+      .patch(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set('Cookie', 'schoovanta_session=alpha-admin-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ admissionNumber: 'ADM-001' });
+    expect(duplicateAdmissionNumber.status).toBe(409);
+    expect(duplicateAdmissionNumber.body.error.code).toBe('ADMISSION_NUMBER_CONFLICT');
   });
 });

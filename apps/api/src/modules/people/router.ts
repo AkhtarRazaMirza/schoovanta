@@ -1,30 +1,16 @@
-import { and, asc, desc, eq, gte, ilike, isNull, lte, or, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
-import { db } from '../../config/db.js';
 import { sendError, sendSuccess } from '../../http/responses.js';
-import {
-  academicSessions,
-  auditEvents,
-  classOfferings,
-  guardianContacts,
-  guardianRelationships,
-  schoolClasses,
-  sectionOfferings,
-  staff,
-  teacherAssignments,
-  institutionMemberships,
-  users,
-  studentEnrollments,
-  studentPlacements,
-  students,
-} from '../../db/schema.js';
+import { authRepository } from '../auth/repository.js';
+import type { AuthRepository } from '../auth/types.js';
 import {
   createRequireInstitution,
   createRequireSession,
   requirePermission,
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
+import { peopleRepository } from './repository.js';
+import type { PeopleRepository } from './types.js';
 
 const dateSchema = z.iso.date();
 const guardianSchema = z
@@ -130,9 +116,12 @@ function databaseCode(error: unknown): string | undefined {
   return failure.code ?? failure.cause?.code;
 }
 
-export function createPeopleRouter(): Router {
+export function createPeopleRouter(
+  repository: PeopleRepository = peopleRepository,
+  authRepo: AuthRepository = authRepository,
+): Router {
   const router = Router();
-  const requireSchool = [createRequireSession(), createRequireInstitution()];
+  const requireSchool = [createRequireSession(authRepo), createRequireInstitution(authRepo)];
 
   router.get(
     '/available-staff-users',
@@ -141,27 +130,7 @@ export function createPeopleRouter(): Router {
     async (request, response, next) => {
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const rows = await db
-          .select({ id: users.id, email: users.email, fullName: users.fullName })
-          .from(institutionMemberships)
-          .innerJoin(users, eq(users.id, institutionMemberships.userId))
-          .leftJoin(
-            staff,
-            and(
-              eq(staff.institutionId, institutionMemberships.institutionId),
-              eq(staff.userId, institutionMemberships.userId),
-            ),
-          )
-          .where(
-            and(
-              eq(institutionMemberships.institutionId, auth.institution!.id),
-              eq(institutionMemberships.status, 'active'),
-              sql`${institutionMemberships.revokedAt} IS NULL`,
-              eq(users.isActive, true),
-              isNull(staff.id),
-            ),
-          )
-          .orderBy(asc(users.fullName));
+        const rows = await repository.listAvailableStaffUsers(auth.institution!.id);
         sendSuccess(response, rows);
       } catch (error) {
         next(error);
@@ -176,20 +145,7 @@ export function createPeopleRouter(): Router {
     async (request, response, next) => {
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const rows = await db
-          .select({
-            id: staff.id,
-            userId: staff.userId,
-            fullName: staff.fullName,
-            designation: staff.designation,
-            department: staff.department,
-            employmentStatus: staff.employmentStatus,
-            phone: staff.phone,
-            createdAt: staff.createdAt,
-          })
-          .from(staff)
-          .where(eq(staff.institutionId, auth.institution!.id))
-          .orderBy(asc(staff.fullName));
+        const rows = await repository.listStaff(auth.institution!.id);
         sendSuccess(response, rows);
       } catch (error) {
         next(error);
@@ -209,50 +165,10 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          if (parsed.data.userId) {
-            const [membership] = await transaction
-              .select({ id: institutionMemberships.id })
-              .from(institutionMemberships)
-              .where(
-                and(
-                  eq(institutionMemberships.institutionId, auth.institution!.id),
-                  eq(institutionMemberships.userId, parsed.data.userId),
-                  eq(institutionMemberships.status, 'active'),
-                  sql`${institutionMemberships.revokedAt} IS NULL`,
-                ),
-              )
-              .limit(1);
-            if (!membership)
-              throw Object.assign(new Error('User is not an active school member'), {
-                code: 'STAFF_USER_MEMBERSHIP_REQUIRED',
-              });
-          }
-          const [record] = await transaction
-            .insert(staff)
-            .values({ institutionId: auth.institution!.id, ...parsed.data })
-            .returning({
-              id: staff.id,
-              userId: staff.userId,
-              fullName: staff.fullName,
-              designation: staff.designation,
-              department: staff.department,
-              employmentStatus: staff.employmentStatus,
-              phone: staff.phone,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'staff.create',
-            resourceType: 'staff',
-            resourceId: record.id,
-            metadata: {
-              userId: record.userId,
-              designation: record.designation,
-              department: record.department,
-            },
-          });
-          return record;
+        const created = await repository.createStaff({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          ...parsed.data,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -297,79 +213,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const updated = await db.transaction(async (transaction) => {
-          const [existing] = await transaction
-            .select({
-              id: staff.id,
-              userId: staff.userId,
-              employmentStatus: staff.employmentStatus,
-            })
-            .from(staff)
-            .where(and(eq(staff.institutionId, auth.institution!.id), eq(staff.id, staffId.data)))
-            .for('update')
-            .limit(1);
-          if (!existing)
-            throw Object.assign(new Error('Staff not found'), { code: 'STAFF_NOT_FOUND' });
-          if (Object.hasOwn(parsed.data, 'userId') && parsed.data.userId !== existing.userId) {
-            const [activeAssignment] = await transaction
-              .select({ id: teacherAssignments.id })
-              .from(teacherAssignments)
-              .where(
-                and(
-                  eq(teacherAssignments.institutionId, auth.institution!.id),
-                  eq(teacherAssignments.staffId, existing.id),
-                  or(
-                    sql`${teacherAssignments.endsOn} IS NULL`,
-                    gte(teacherAssignments.endsOn, new Date().toISOString().slice(0, 10)),
-                  ),
-                ),
-              )
-              .limit(1);
-            if (activeAssignment)
-              throw Object.assign(new Error('Staff has assignments'), {
-                code: 'STAFF_HAS_ASSIGNMENTS',
-              });
-          }
-          if (parsed.data.userId) {
-            const [membership] = await transaction
-              .select({ id: institutionMemberships.id })
-              .from(institutionMemberships)
-              .where(
-                and(
-                  eq(institutionMemberships.institutionId, auth.institution!.id),
-                  eq(institutionMemberships.userId, parsed.data.userId),
-                  eq(institutionMemberships.status, 'active'),
-                  sql`${institutionMemberships.revokedAt} IS NULL`,
-                ),
-              )
-              .limit(1);
-            if (!membership)
-              throw Object.assign(new Error('User is not an active school member'), {
-                code: 'STAFF_USER_MEMBERSHIP_REQUIRED',
-              });
-          }
-          const [record] = await transaction
-            .update(staff)
-            .set({ ...parsed.data, updatedAt: new Date() })
-            .where(eq(staff.id, existing.id))
-            .returning({
-              id: staff.id,
-              userId: staff.userId,
-              fullName: staff.fullName,
-              designation: staff.designation,
-              department: staff.department,
-              employmentStatus: staff.employmentStatus,
-              phone: staff.phone,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'staff.update',
-            resourceType: 'staff',
-            resourceId: record.id,
-            metadata: { changedFields: Object.keys(parsed.data) },
-          });
-          return record;
+        const updated = await repository.updateStaff({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          staffId: staffId.data,
+          ...parsed.data,
         });
         sendSuccess(response, updated);
       } catch (error) {
@@ -414,67 +262,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const archived = await db.transaction(async (transaction) => {
-          const [record] = await transaction
-            .select({ id: staff.id, employmentStatus: staff.employmentStatus })
-            .from(staff)
-            .where(and(eq(staff.institutionId, auth.institution!.id), eq(staff.id, staffId.data)))
-            .for('update')
-            .limit(1);
-          if (!record)
-            throw Object.assign(new Error('Staff not found'), { code: 'STAFF_NOT_FOUND' });
-          if (record.employmentStatus !== 'active')
-            throw Object.assign(new Error('Staff not active'), { code: 'STAFF_NOT_ACTIVE' });
-          const futureAssignments = await transaction
-            .select({ id: teacherAssignments.id })
-            .from(teacherAssignments)
-            .where(
-              and(
-                eq(teacherAssignments.institutionId, auth.institution!.id),
-                eq(teacherAssignments.staffId, record.id),
-                sql`${teacherAssignments.startsOn} > ${parsed.data.effectiveDate}`,
-                or(
-                  sql`${teacherAssignments.endsOn} IS NULL`,
-                  sql`${teacherAssignments.endsOn} > ${parsed.data.effectiveDate}`,
-                ),
-              ),
-            );
-          if (futureAssignments.length)
-            throw Object.assign(new Error('Future assignments exist'), {
-              code: 'STAFF_FUTURE_ASSIGNMENTS',
-            });
-          await transaction
-            .update(teacherAssignments)
-            .set({ endsOn: parsed.data.effectiveDate })
-            .where(
-              and(
-                eq(teacherAssignments.institutionId, auth.institution!.id),
-                eq(teacherAssignments.staffId, record.id),
-                lte(teacherAssignments.startsOn, parsed.data.effectiveDate),
-                or(
-                  sql`${teacherAssignments.endsOn} IS NULL`,
-                  sql`${teacherAssignments.endsOn} > ${parsed.data.effectiveDate}`,
-                ),
-              ),
-            );
-          const [updated] = await transaction
-            .update(staff)
-            .set({ employmentStatus: 'inactive', updatedAt: new Date() })
-            .where(eq(staff.id, record.id))
-            .returning({
-              id: staff.id,
-              fullName: staff.fullName,
-              employmentStatus: staff.employmentStatus,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'staff.archive',
-            resourceType: 'staff',
-            resourceId: updated.id,
-            metadata: { effectiveDate: parsed.data.effectiveDate },
-          });
-          return updated;
+        const archived = await repository.archiveStaff({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          staffId: staffId.data,
+          effectiveDate: parsed.data.effectiveDate,
         });
         sendSuccess(response, archived);
       } catch (error) {
@@ -516,54 +308,10 @@ export function createPeopleRouter(): Router {
         return;
       }
       try {
-        const filters = [eq(teacherAssignments.institutionId, auth.institution!.id)];
-        if (staffId?.success) filters.push(eq(teacherAssignments.staffId, staffId.data));
-        const rows = await db
-          .select({
-            id: teacherAssignments.id,
-            staffId: teacherAssignments.staffId,
-            staffName: staff.fullName,
-            userId: staff.userId,
-            designation: staff.designation,
-            classOfferingId: teacherAssignments.classOfferingId,
-            className: schoolClasses.name,
-            academicSessionId: classOfferings.academicSessionId,
-            sectionOfferingId: teacherAssignments.sectionOfferingId,
-            sectionLabel: sectionOfferings.label,
-            startsOn: teacherAssignments.startsOn,
-            endsOn: teacherAssignments.endsOn,
-          })
-          .from(teacherAssignments)
-          .innerJoin(
-            staff,
-            and(
-              eq(staff.institutionId, teacherAssignments.institutionId),
-              eq(staff.id, teacherAssignments.staffId),
-            ),
-          )
-          .innerJoin(
-            classOfferings,
-            and(
-              eq(classOfferings.institutionId, teacherAssignments.institutionId),
-              eq(classOfferings.id, teacherAssignments.classOfferingId),
-            ),
-          )
-          .innerJoin(
-            schoolClasses,
-            and(
-              eq(schoolClasses.institutionId, classOfferings.institutionId),
-              eq(schoolClasses.id, classOfferings.schoolClassId),
-            ),
-          )
-          .leftJoin(
-            sectionOfferings,
-            and(
-              eq(sectionOfferings.institutionId, teacherAssignments.institutionId),
-              eq(sectionOfferings.id, teacherAssignments.sectionOfferingId),
-            ),
-          )
-          .where(and(...filters))
-          .orderBy(asc(staff.fullName), asc(teacherAssignments.startsOn));
+        const rows = await repository.listTeacherAssignments(
+          auth.institution!.id,
+          staffId?.success ? staffId.data : undefined,
+        );
         sendSuccess(response, rows);
       } catch (error) {
         next(error);
@@ -588,119 +336,10 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [teacher] = await transaction
-            .select({
-              id: staff.id,
-              userId: staff.userId,
-              employmentStatus: staff.employmentStatus,
-            })
-            .from(staff)
-            .where(
-              and(eq(staff.institutionId, auth.institution!.id), eq(staff.id, parsed.data.staffId)),
-            )
-            .for('share')
-            .limit(1);
-          if (!teacher || !teacher.userId || teacher.employmentStatus !== 'active')
-            throw Object.assign(new Error('Active linked teacher not found'), {
-              code: 'TEACHER_STAFF_NOT_ASSIGNABLE',
-            });
-          const [offering] = await transaction
-            .select({
-              id: classOfferings.id,
-              schoolClassId: classOfferings.schoolClassId,
-              sectionsEnabled: classOfferings.sectionsEnabled,
-              sessionStartsOn: academicSessions.startsOn,
-              sessionEndsOn: academicSessions.endsOn,
-            })
-            .from(classOfferings)
-            .innerJoin(
-              academicSessions,
-              and(
-                eq(academicSessions.institutionId, classOfferings.institutionId),
-                eq(academicSessions.id, classOfferings.academicSessionId),
-              ),
-            )
-            .where(
-              and(
-                eq(classOfferings.institutionId, auth.institution!.id),
-                eq(classOfferings.id, parsed.data.classOfferingId),
-              ),
-            )
-            .for('share')
-            .limit(1);
-          if (!offering)
-            throw Object.assign(new Error('Class offering not found'), {
-              code: 'CLASS_OFFERING_NOT_FOUND',
-            });
-          if (
-            parsed.data.startsOn < offering.sessionStartsOn ||
-            parsed.data.startsOn > offering.sessionEndsOn ||
-            (parsed.data.endsOn && parsed.data.endsOn > offering.sessionEndsOn)
-          )
-            throw Object.assign(new Error('Dates outside session'), {
-              code: 'TEACHER_ASSIGNMENT_DATE_OUTSIDE_SESSION',
-            });
-          if (offering.sectionsEnabled && !parsed.data.sectionOfferingId)
-            throw Object.assign(new Error('Section required'), {
-              code: 'TEACHER_ASSIGNMENT_SECTION_REQUIRED',
-            });
-          if (!offering.sectionsEnabled && parsed.data.sectionOfferingId)
-            throw Object.assign(new Error('Sections disabled'), {
-              code: 'TEACHER_ASSIGNMENT_SECTIONS_DISABLED',
-            });
-          if (parsed.data.sectionOfferingId) {
-            const [section] = await transaction
-              .select({ id: sectionOfferings.id })
-              .from(sectionOfferings)
-              .where(
-                and(
-                  eq(sectionOfferings.institutionId, auth.institution!.id),
-                  eq(sectionOfferings.id, parsed.data.sectionOfferingId),
-                  eq(sectionOfferings.classOfferingId, offering.id),
-                ),
-              )
-              .limit(1);
-            if (!section)
-              throw Object.assign(new Error('Section not found'), {
-                code: 'SECTION_OFFERING_NOT_FOUND',
-              });
-          }
-          const [assignment] = await transaction
-            .insert(teacherAssignments)
-            .values({
-              institutionId: auth.institution!.id,
-              staffId: teacher.id,
-              classOfferingId: offering.id,
-              sectionOfferingId: parsed.data.sectionOfferingId ?? null,
-              sectionsEnabled: offering.sectionsEnabled,
-              startsOn: parsed.data.startsOn,
-              endsOn: parsed.data.endsOn,
-              createdByUserId: auth.user.id,
-            })
-            .returning({
-              id: teacherAssignments.id,
-              staffId: teacherAssignments.staffId,
-              classOfferingId: teacherAssignments.classOfferingId,
-              sectionOfferingId: teacherAssignments.sectionOfferingId,
-              startsOn: teacherAssignments.startsOn,
-              endsOn: teacherAssignments.endsOn,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'teacher_assignment.create',
-            resourceType: 'teacher_assignment',
-            resourceId: assignment.id,
-            metadata: {
-              staffId: assignment.staffId,
-              classOfferingId: assignment.classOfferingId,
-              sectionOfferingId: assignment.sectionOfferingId,
-              startsOn: assignment.startsOn,
-              endsOn: assignment.endsOn,
-            },
-          });
-          return assignment;
+        const created = await repository.createTeacherAssignment({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          ...parsed.data,
         });
         sendSuccess(response, created, 201);
       } catch (error) {
@@ -772,47 +411,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const updated = await db.transaction(async (transaction) => {
-          const [assignment] = await transaction
-            .select({
-              id: teacherAssignments.id,
-              startsOn: teacherAssignments.startsOn,
-              endsOn: teacherAssignments.endsOn,
-            })
-            .from(teacherAssignments)
-            .where(
-              and(
-                eq(teacherAssignments.institutionId, auth.institution!.id),
-                eq(teacherAssignments.id, assignmentId.data),
-              ),
-            )
-            .for('update')
-            .limit(1);
-          if (!assignment)
-            throw Object.assign(new Error('Assignment not found'), {
-              code: 'TEACHER_ASSIGNMENT_NOT_FOUND',
-            });
-          if (
-            parsed.data.endsOn < assignment.startsOn ||
-            (assignment.endsOn && parsed.data.endsOn > assignment.endsOn)
-          )
-            throw Object.assign(new Error('Invalid assignment end date'), {
-              code: 'TEACHER_ASSIGNMENT_END_DATE_INVALID',
-            });
-          const [result] = await transaction
-            .update(teacherAssignments)
-            .set({ endsOn: parsed.data.endsOn })
-            .where(eq(teacherAssignments.id, assignment.id))
-            .returning({ id: teacherAssignments.id, endsOn: teacherAssignments.endsOn });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'teacher_assignment.end',
-            resourceType: 'teacher_assignment',
-            resourceId: assignment.id,
-            metadata: { endsOn: result.endsOn },
-          });
-          return result;
+        const updated = await repository.endTeacherAssignment({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          assignmentId: assignmentId.data,
+          endsOn: parsed.data.endsOn,
         });
         sendSuccess(response, updated);
       } catch (error) {
@@ -864,169 +467,11 @@ export function createPeopleRouter(): Router {
         return;
       }
       try {
-        const created = await db.transaction(async (transaction) => {
-          const [offering] = await transaction
-            .select({
-              id: classOfferings.id,
-              schoolClassId: classOfferings.schoolClassId,
-              academicSessionId: classOfferings.academicSessionId,
-              sectionsEnabled: classOfferings.sectionsEnabled,
-              sessionStartsOn: academicSessions.startsOn,
-              sessionEndsOn: academicSessions.endsOn,
-              sessionStatus: academicSessions.status,
-            })
-            .from(classOfferings)
-            .innerJoin(
-              academicSessions,
-              and(
-                eq(academicSessions.institutionId, classOfferings.institutionId),
-                eq(academicSessions.id, classOfferings.academicSessionId),
-              ),
-            )
-            .where(
-              and(
-                eq(classOfferings.institutionId, auth.institution!.id),
-                eq(classOfferings.id, input.classOfferingId),
-                eq(classOfferings.academicSessionId, input.academicSessionId),
-              ),
-            )
-            .for('share')
-            .limit(1);
-
-          if (!offering)
-            throw Object.assign(new Error('Offering not found'), {
-              code: 'CLASS_OFFERING_NOT_FOUND',
-            });
-          if (offering.sessionStatus === 'archived' || offering.sessionStatus === 'completed') {
-            throw Object.assign(new Error('Session is closed'), {
-              code: 'ACADEMIC_SESSION_CLOSED',
-            });
-          }
-          if (
-            input.placementStartsOn < offering.sessionStartsOn ||
-            input.placementStartsOn > offering.sessionEndsOn
-          ) {
-            throw Object.assign(new Error('Dates outside academic session'), {
-              code: 'DATE_OUTSIDE_ACADEMIC_SESSION',
-            });
-          }
-          if (offering.sectionsEnabled && !input.sectionOfferingId) {
-            throw Object.assign(new Error('Section required'), { code: 'SECTION_REQUIRED' });
-          }
-          if (!offering.sectionsEnabled && input.sectionOfferingId) {
-            throw Object.assign(new Error('Sections disabled'), { code: 'SECTIONS_DISABLED' });
-          }
-
-          let sectionOffering: { id: string } | undefined;
-          if (input.sectionOfferingId) {
-            const [section] = await transaction
-              .select({ id: sectionOfferings.id })
-              .from(sectionOfferings)
-              .where(
-                and(
-                  eq(sectionOfferings.institutionId, auth.institution!.id),
-                  eq(sectionOfferings.id, input.sectionOfferingId),
-                  eq(sectionOfferings.classOfferingId, offering.id),
-                  eq(sectionOfferings.schoolClassId, offering.schoolClassId),
-                  eq(sectionOfferings.academicSessionId, offering.academicSessionId),
-                ),
-              )
-              .limit(1);
-            if (!section)
-              throw Object.assign(new Error('Section offering not found'), {
-                code: 'SECTION_OFFERING_NOT_FOUND',
-              });
-            sectionOffering = section;
-          }
-
-          const [student] = await transaction
-            .insert(students)
-            .values({
-              institutionId: auth.institution!.id,
-              admissionNumber: input.admissionNumber,
-              fullName: input.fullName,
-              dateOfBirth: input.dateOfBirth,
-              admissionDate: input.admissionDate,
-            })
-            .returning({
-              id: students.id,
-              admissionNumber: students.admissionNumber,
-              fullName: students.fullName,
-              dateOfBirth: students.dateOfBirth,
-              admissionDate: students.admissionDate,
-              status: students.status,
-              createdAt: students.createdAt,
-            });
-
-          const [enrollment] = await transaction
-            .insert(studentEnrollments)
-            .values({
-              institutionId: auth.institution!.id,
-              studentId: student.id,
-              classOfferingId: offering.id,
-              schoolClassId: offering.schoolClassId,
-              academicSessionId: offering.academicSessionId,
-              startsOn: input.placementStartsOn,
-              createdByUserId: auth.user.id,
-            })
-            .returning({ id: studentEnrollments.id, status: studentEnrollments.status });
-
-          const [placement] = await transaction
-            .insert(studentPlacements)
-            .values({
-              institutionId: auth.institution!.id,
-              studentEnrollmentId: enrollment.id,
-              studentId: student.id,
-              classOfferingId: offering.id,
-              schoolClassId: offering.schoolClassId,
-              academicSessionId: offering.academicSessionId,
-              sectionOfferingId: sectionOffering?.id,
-              sectionsEnabled: offering.sectionsEnabled,
-              startsOn: input.placementStartsOn,
-              approvedByUserId: auth.user.id,
-            })
-            .returning({ id: studentPlacements.id });
-
-          let guardian: { id: string; fullName: string } | undefined;
-          if (input.guardian) {
-            const [contact] = await transaction
-              .insert(guardianContacts)
-              .values({
-                institutionId: auth.institution!.id,
-                fullName: input.guardian.fullName,
-                phone: input.guardian.phone,
-                email: input.guardian.email,
-              })
-              .returning({ id: guardianContacts.id, fullName: guardianContacts.fullName });
-            await transaction.insert(guardianRelationships).values({
-              institutionId: auth.institution!.id,
-              studentId: student.id,
-              guardianContactId: contact.id,
-              relationship: input.guardian.relationship,
-              isPrimary: true,
-            });
-            guardian = contact;
-          }
-
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'student.admit',
-            resourceType: 'student',
-            resourceId: student.id,
-            metadata: {
-              enrollmentId: enrollment.id,
-              placementId: placement.id,
-              academicSessionId: offering.academicSessionId,
-              classOfferingId: offering.id,
-              sectionOfferingId: sectionOffering?.id ?? null,
-              guardianLinked: Boolean(guardian),
-            },
-          });
-
-          return { ...student, enrollment, placement, guardian: guardian ?? null };
+        const created = await repository.createStudent({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          ...input,
         });
-
         sendSuccess(response, created, 201);
       } catch (error) {
         const code = databaseCode(error) ?? (error as { code?: string }).code;
@@ -1104,93 +549,21 @@ export function createPeopleRouter(): Router {
       const auth = (request as AuthenticatedRequest).auth!;
       const { q, academicSessionId, classOfferingId, status, page, pageSize } = parsed.data;
       try {
-        const filters = [eq(students.institutionId, auth.institution!.id)];
-        if (status) filters.push(eq(students.status, status));
-        if (q)
-          filters.push(
-            or(ilike(students.fullName, `%${q}%`), ilike(students.admissionNumber, `%${q}%`))!,
-          );
-        if (academicSessionId)
-          filters.push(eq(studentEnrollments.academicSessionId, academicSessionId));
-        if (classOfferingId) filters.push(eq(studentEnrollments.classOfferingId, classOfferingId));
-
-        const rows = await db
-          .select({
-            id: students.id,
-            admissionNumber: students.admissionNumber,
-            fullName: students.fullName,
-            dateOfBirth: students.dateOfBirth,
-            admissionDate: students.admissionDate,
-            status: students.status,
-            enrollmentId: studentEnrollments.id,
-            academicSessionId: studentEnrollments.academicSessionId,
-            classOfferingId: studentEnrollments.classOfferingId,
-            schoolClassId: studentEnrollments.schoolClassId,
-            className: schoolClasses.name,
-            enrollmentStatus: studentEnrollments.status,
-            sectionOfferingId: studentPlacements.sectionOfferingId,
-            sectionLabel: sectionOfferings.label,
-          })
-          .from(students)
-          .leftJoin(
-            studentEnrollments,
-            and(
-              eq(studentEnrollments.institutionId, students.institutionId),
-              eq(studentEnrollments.studentId, students.id),
-              ...(academicSessionId
-                ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
-                : []),
-              ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
-            ),
-          )
-          .leftJoin(
-            schoolClasses,
-            and(
-              eq(schoolClasses.institutionId, studentEnrollments.institutionId),
-              eq(schoolClasses.id, studentEnrollments.schoolClassId),
-            ),
-          )
-          .leftJoin(
-            studentPlacements,
-            and(
-              eq(studentPlacements.institutionId, studentEnrollments.institutionId),
-              eq(studentPlacements.studentEnrollmentId, studentEnrollments.id),
-              sql`${studentPlacements.endsOn} IS NULL`,
-            ),
-          )
-          .leftJoin(
-            sectionOfferings,
-            and(
-              eq(sectionOfferings.institutionId, studentPlacements.institutionId),
-              eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
-            ),
-          )
-          .where(and(...filters))
-          .orderBy(asc(students.fullName), asc(students.id))
-          .limit(pageSize)
-          .offset((page - 1) * pageSize);
-
-        const [{ count }] = await db
-          .select({ count: sql<number>`count(distinct ${students.id})::int` })
-          .from(students)
-          .leftJoin(
-            studentEnrollments,
-            and(
-              eq(studentEnrollments.institutionId, students.institutionId),
-              eq(studentEnrollments.studentId, students.id),
-              ...(academicSessionId
-                ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
-                : []),
-              ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
-            ),
-          )
-          .where(and(...filters));
+        const { rows, total } = await repository.listStudents({
+          institutionId: auth.institution!.id,
+          q,
+          academicSessionId,
+          classOfferingId,
+          status,
+          page,
+          pageSize,
+        });
 
         sendSuccess(response, rows, 200, {
           page,
           pageSize,
-          total: count,
-          totalPages: Math.ceil(count / pageSize),
+          total,
+          totalPages: Math.ceil(total / pageSize),
         });
       } catch (error) {
         next(error);
@@ -1210,110 +583,17 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const [student] = await db
-          .select({
-            id: students.id,
-            admissionNumber: students.admissionNumber,
-            fullName: students.fullName,
-            dateOfBirth: students.dateOfBirth,
-            admissionDate: students.admissionDate,
-            status: students.status,
-            createdAt: students.createdAt,
-            updatedAt: students.updatedAt,
-          })
-          .from(students)
-          .where(
-            and(eq(students.institutionId, auth.institution!.id), eq(students.id, studentId.data)),
-          )
-          .limit(1);
-        if (!student) {
+        const detail = await repository.getStudentDetail(
+          auth.institution!.id,
+          studentId.data,
+          auth.institution!.permissions.includes('guardian.read'),
+        );
+        if (!detail) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
           return;
         }
 
-        const enrollments = await db
-          .select({
-            id: studentEnrollments.id,
-            academicSessionId: studentEnrollments.academicSessionId,
-            academicSessionName: academicSessions.name,
-            classOfferingId: studentEnrollments.classOfferingId,
-            className: schoolClasses.name,
-            status: studentEnrollments.status,
-            startsOn: studentEnrollments.startsOn,
-            endsOn: studentEnrollments.endsOn,
-            placementId: studentPlacements.id,
-            sectionOfferingId: studentPlacements.sectionOfferingId,
-            sectionLabel: sectionOfferings.label,
-            placementStartsOn: studentPlacements.startsOn,
-            placementEndsOn: studentPlacements.endsOn,
-          })
-          .from(studentEnrollments)
-          .innerJoin(
-            academicSessions,
-            and(
-              eq(academicSessions.institutionId, studentEnrollments.institutionId),
-              eq(academicSessions.id, studentEnrollments.academicSessionId),
-            ),
-          )
-          .innerJoin(
-            schoolClasses,
-            and(
-              eq(schoolClasses.institutionId, studentEnrollments.institutionId),
-              eq(schoolClasses.id, studentEnrollments.schoolClassId),
-            ),
-          )
-          .leftJoin(
-            studentPlacements,
-            and(
-              eq(studentPlacements.institutionId, studentEnrollments.institutionId),
-              eq(studentPlacements.studentEnrollmentId, studentEnrollments.id),
-            ),
-          )
-          .leftJoin(
-            sectionOfferings,
-            and(
-              eq(sectionOfferings.institutionId, studentPlacements.institutionId),
-              eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
-            ),
-          )
-          .where(
-            and(
-              eq(studentEnrollments.institutionId, auth.institution!.id),
-              eq(studentEnrollments.studentId, student.id),
-            ),
-          )
-          .orderBy(desc(studentEnrollments.startsOn), desc(studentPlacements.startsOn));
-
-        const guardians = auth.institution!.permissions.includes('guardian.read')
-          ? await db
-              .select({
-                relationshipId: guardianRelationships.id,
-                relationship: guardianRelationships.relationship,
-                isPrimary: guardianRelationships.isPrimary,
-                verifiedAt: guardianRelationships.verifiedAt,
-                id: guardianContacts.id,
-                fullName: guardianContacts.fullName,
-                phone: guardianContacts.phone,
-                email: guardianContacts.email,
-              })
-              .from(guardianRelationships)
-              .innerJoin(
-                guardianContacts,
-                and(
-                  eq(guardianContacts.institutionId, guardianRelationships.institutionId),
-                  eq(guardianContacts.id, guardianRelationships.guardianContactId),
-                ),
-              )
-              .where(
-                and(
-                  eq(guardianRelationships.institutionId, auth.institution!.id),
-                  eq(guardianRelationships.studentId, student.id),
-                ),
-              )
-              .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName))
-          : [];
-
-        sendSuccess(response, { ...student, enrollments, guardians });
+        sendSuccess(response, detail);
       } catch (error) {
         next(error);
       }
@@ -1332,43 +612,14 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const [student] = await db
-          .select({ id: students.id })
-          .from(students)
-          .where(
-            and(eq(students.institutionId, auth.institution!.id), eq(students.id, studentId.data)),
-          )
-          .limit(1);
-        if (!student) {
+        const guardians = await repository.listStudentGuardians(
+          auth.institution!.id,
+          studentId.data,
+        );
+        if (!guardians) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
           return;
         }
-        const guardians = await db
-          .select({
-            relationshipId: guardianRelationships.id,
-            relationship: guardianRelationships.relationship,
-            isPrimary: guardianRelationships.isPrimary,
-            verifiedAt: guardianRelationships.verifiedAt,
-            id: guardianContacts.id,
-            fullName: guardianContacts.fullName,
-            phone: guardianContacts.phone,
-            email: guardianContacts.email,
-          })
-          .from(guardianRelationships)
-          .innerJoin(
-            guardianContacts,
-            and(
-              eq(guardianContacts.institutionId, guardianRelationships.institutionId),
-              eq(guardianContacts.id, guardianRelationships.guardianContactId),
-            ),
-          )
-          .where(
-            and(
-              eq(guardianRelationships.institutionId, auth.institution!.id),
-              eq(guardianRelationships.studentId, student.id),
-            ),
-          )
-          .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName));
         sendSuccess(response, guardians);
       } catch (error) {
         next(error);
@@ -1394,74 +645,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const guardian = await db.transaction(async (transaction) => {
-          const [student] = await transaction
-            .select({ id: students.id })
-            .from(students)
-            .where(
-              and(
-                eq(students.institutionId, auth.institution!.id),
-                eq(students.id, studentId.data),
-              ),
-            )
-            .for('update')
-            .limit(1);
-          if (!student) return undefined;
-
-          if (parsed.data.isPrimary) {
-            await transaction
-              .update(guardianRelationships)
-              .set({ isPrimary: false })
-              .where(
-                and(
-                  eq(guardianRelationships.institutionId, auth.institution!.id),
-                  eq(guardianRelationships.studentId, student.id),
-                  eq(guardianRelationships.isPrimary, true),
-                ),
-              );
-          }
-
-          const [contact] = await transaction
-            .insert(guardianContacts)
-            .values({
-              institutionId: auth.institution!.id,
-              fullName: parsed.data.fullName,
-              phone: parsed.data.phone,
-              email: parsed.data.email,
-            })
-            .returning({
-              id: guardianContacts.id,
-              fullName: guardianContacts.fullName,
-              phone: guardianContacts.phone,
-              email: guardianContacts.email,
-            });
-          const [relationship] = await transaction
-            .insert(guardianRelationships)
-            .values({
-              institutionId: auth.institution!.id,
-              studentId: student.id,
-              guardianContactId: contact.id,
-              relationship: parsed.data.relationship,
-              isPrimary: parsed.data.isPrimary,
-            })
-            .returning({
-              id: guardianRelationships.id,
-              relationship: guardianRelationships.relationship,
-              isPrimary: guardianRelationships.isPrimary,
-            });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'guardian.attach',
-            resourceType: 'student',
-            resourceId: student.id,
-            metadata: {
-              guardianContactId: contact.id,
-              relationshipId: relationship.id,
-              isPrimary: relationship.isPrimary,
-            },
-          });
-          return { ...contact, ...relationship };
+        const guardian = await repository.attachGuardian({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          ...parsed.data,
         });
         if (!guardian) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
@@ -1492,38 +680,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const updated = await db.transaction(async (transaction) => {
-          const [student] = await transaction
-            .update(students)
-            .set({
-              ...parsed.data,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(students.institutionId, auth.institution!.id),
-                eq(students.id, studentId.data),
-              ),
-            )
-            .returning({
-              id: students.id,
-              admissionNumber: students.admissionNumber,
-              fullName: students.fullName,
-              dateOfBirth: students.dateOfBirth,
-              admissionDate: students.admissionDate,
-              status: students.status,
-              updatedAt: students.updatedAt,
-            });
-          if (!student) return undefined;
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'student.update',
-            resourceType: 'student',
-            resourceId: student.id,
-            metadata: { changedFields: Object.keys(parsed.data) },
-          });
-          return student;
+        const updated = await repository.updateStudent({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          ...parsed.data,
         });
         if (!updated) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
@@ -1563,100 +724,11 @@ export function createPeopleRouter(): Router {
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
-        const archived = await db.transaction(async (transaction) => {
-          const [student] = await transaction
-            .select({ id: students.id, fullName: students.fullName, status: students.status })
-            .from(students)
-            .where(
-              and(
-                eq(students.institutionId, auth.institution!.id),
-                eq(students.id, studentId.data),
-              ),
-            )
-            .for('update')
-            .limit(1);
-          if (!student) return undefined;
-          if (student.status !== 'active')
-            throw Object.assign(new Error('Student is already inactive'), {
-              code: 'STUDENT_NOT_ACTIVE',
-            });
-
-          const activeEnrollments = await transaction
-            .select({ id: studentEnrollments.id, startsOn: studentEnrollments.startsOn })
-            .from(studentEnrollments)
-            .where(
-              and(
-                eq(studentEnrollments.institutionId, auth.institution!.id),
-                eq(studentEnrollments.studentId, student.id),
-                eq(studentEnrollments.status, 'active'),
-                sql`${studentEnrollments.endsOn} IS NULL`,
-              ),
-            )
-            .for('update');
-          const currentPlacements = await transaction
-            .select({ id: studentPlacements.id, startsOn: studentPlacements.startsOn })
-            .from(studentPlacements)
-            .where(
-              and(
-                eq(studentPlacements.institutionId, auth.institution!.id),
-                eq(studentPlacements.studentId, student.id),
-                sql`${studentPlacements.endsOn} IS NULL`,
-              ),
-            )
-            .for('update');
-          if (
-            activeEnrollments.some(
-              (enrollment) => parsed.data.effectiveDate < enrollment.startsOn,
-            ) ||
-            currentPlacements.some((placement) => parsed.data.effectiveDate < placement.startsOn)
-          ) {
-            throw Object.assign(new Error('Archive date precedes active enrollment or placement'), {
-              code: 'ARCHIVE_DATE_BEFORE_ENROLLMENT',
-            });
-          }
-
-          await transaction
-            .update(studentEnrollments)
-            .set({ status: 'withdrawn', endsOn: parsed.data.effectiveDate })
-            .where(
-              and(
-                eq(studentEnrollments.institutionId, auth.institution!.id),
-                eq(studentEnrollments.studentId, student.id),
-                eq(studentEnrollments.status, 'active'),
-                sql`${studentEnrollments.endsOn} IS NULL`,
-              ),
-            );
-          await transaction
-            .update(studentPlacements)
-            .set({ endsOn: parsed.data.effectiveDate })
-            .where(
-              and(
-                eq(studentPlacements.institutionId, auth.institution!.id),
-                eq(studentPlacements.studentId, student.id),
-                sql`${studentPlacements.endsOn} IS NULL`,
-              ),
-            );
-
-          const [updated] = await transaction
-            .update(students)
-            .set({ status: 'inactive', updatedAt: new Date() })
-            .where(
-              and(eq(students.institutionId, auth.institution!.id), eq(students.id, student.id)),
-            )
-            .returning({ id: students.id, fullName: students.fullName, status: students.status });
-          await transaction.insert(auditEvents).values({
-            institutionId: auth.institution!.id,
-            actorUserId: auth.user.id,
-            action: 'student.archive',
-            resourceType: 'student',
-            resourceId: student.id,
-            metadata: {
-              status: updated.status,
-              effectiveDate: parsed.data.effectiveDate,
-              closedEnrollmentCount: activeEnrollments.length,
-            },
-          });
-          return updated;
+        const archived = await repository.archiveStudent({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          effectiveDate: parsed.data.effectiveDate,
         });
         if (!archived) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');

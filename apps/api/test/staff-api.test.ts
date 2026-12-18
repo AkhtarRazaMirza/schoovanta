@@ -1,6 +1,161 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import express, { type Express } from 'express';
 import request from 'supertest';
 import { createServer } from '../src/config/server.js';
+import { createErrorHandler } from '../src/http/error-handler.js';
+import { hashSessionToken } from '../src/modules/auth/password.js';
+import type { AuthRepository, InstitutionAuthContext } from '../src/modules/auth/types.js';
+import { createPeopleRouter } from '../src/modules/people/router.js';
+import type { PeopleRepository } from '../src/modules/people/types.js';
+
+const UUID_STAFF = '11111111-1111-4111-8111-111111111111';
+const UUID_CLASS_OFFERING = '22222222-2222-4222-8222-222222222222';
+const UUID_ASSIGNMENT = '33333333-3333-4333-8333-333333333333';
+
+const alphaPrincipalContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['principal'],
+  permissions: [
+    'staff.read',
+    'staff.create',
+    'staff.update',
+    'staff.archive',
+    'teacher_assignment.read',
+    'teacher_assignment.manage',
+  ],
+};
+
+const alphaTeacherContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['teacher'],
+  permissions: ['teacher_assignment.read'],
+};
+
+const betaPrincipalContext: InstitutionAuthContext = {
+  id: 'inst-beta',
+  name: 'Beta Academy',
+  slug: 'school-beta',
+  timezone: 'Asia/Kolkata',
+  roles: ['principal'],
+  permissions: ['staff.read', 'staff.create', 'teacher_assignment.read'],
+};
+
+function createMockAuthRepository(): AuthRepository {
+  return {
+    findUserByEmail: vi.fn(async () => undefined),
+    findInstitutionContext: vi.fn(async (userId: string, slug: string) => {
+      if (userId === 'user-alpha-principal' && slug === 'school-alpha')
+        return alphaPrincipalContext;
+      if (userId === 'user-alpha-teacher' && slug === 'school-alpha') return alphaTeacherContext;
+      if (userId === 'user-beta-principal' && slug === 'school-beta') return betaPrincipalContext;
+      return undefined;
+    }),
+    findSession: vi.fn(async (tokenHash: string) => {
+      const sessions: Record<
+        string,
+        { id: string; userId: string; email: string; fullName: string }
+      > = {
+        [hashSessionToken('alpha-principal-token')]: {
+          id: 'sess-alpha-principal',
+          userId: 'user-alpha-principal',
+          email: 'principal@alpha.test',
+          fullName: 'Alpha Principal',
+        },
+        [hashSessionToken('alpha-teacher-token')]: {
+          id: 'sess-alpha-teacher',
+          userId: 'user-alpha-teacher',
+          email: 'teacher@alpha.test',
+          fullName: 'Alpha Teacher',
+        },
+        [hashSessionToken('beta-principal-token')]: {
+          id: 'sess-beta-principal',
+          userId: 'user-beta-principal',
+          email: 'principal@beta.test',
+          fullName: 'Beta Principal',
+        },
+      };
+      const match = sessions[tokenHash];
+      if (!match) return undefined;
+      return { ...match, expiresAt: new Date(Date.now() + 60_000), revokedAt: null };
+    }),
+    createSession: vi.fn(async () => undefined),
+    revokeSession: vi.fn(async () => undefined),
+    createPasswordResetToken: vi.fn(async () => undefined),
+    findPasswordResetToken: vi.fn(async () => undefined),
+    completePasswordReset: vi.fn(async () => false),
+  };
+}
+
+function createMockPeopleRepository(): PeopleRepository {
+  return {
+    listAvailableStaffUsers: vi.fn(async () => [
+      { id: UUID_STAFF, email: 'newstaff@alpha.test', fullName: 'New Staff' },
+    ]),
+    listStaff: vi.fn(async (institutionId: string) => [
+      {
+        id: UUID_STAFF,
+        userId: null,
+        fullName: institutionId === 'inst-beta' ? 'Beta Staff' : 'Alpha Staff',
+        designation: 'Teacher',
+        department: 'Science',
+        employmentStatus: 'active',
+        phone: null,
+        createdAt: new Date('2026-04-01T00:00:00.000Z'),
+      },
+    ]),
+    createStaff: vi.fn(async (input) => ({
+      id: UUID_STAFF,
+      userId: input.userId ?? null,
+      fullName: input.fullName,
+      designation: input.designation ?? null,
+      department: input.department ?? null,
+      employmentStatus: 'active',
+      phone: input.phone ?? null,
+    })),
+    updateStaff: vi.fn(async (input) => ({
+      id: input.staffId,
+      userId: input.userId ?? null,
+      fullName: input.fullName ?? 'Alpha Staff',
+      designation: input.designation ?? null,
+      department: input.department ?? null,
+      employmentStatus: 'active',
+      phone: input.phone ?? null,
+    })),
+    archiveStaff: vi.fn(async (input) => ({
+      id: input.staffId,
+      fullName: 'Alpha Staff',
+      employmentStatus: 'inactive',
+    })),
+    listTeacherAssignments: vi.fn(async () => []),
+    createTeacherAssignment: vi.fn(async (input) => ({
+      id: UUID_ASSIGNMENT,
+      staffId: input.staffId,
+      classOfferingId: input.classOfferingId,
+      sectionOfferingId: input.sectionOfferingId ?? null,
+      startsOn: input.startsOn,
+      endsOn: input.endsOn ?? null,
+    })),
+    endTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      endsOn: input.endsOn,
+    })),
+    createStudent: vi.fn(async () => {
+      throw new Error('Not used in staff tests');
+    }),
+    listStudents: vi.fn(async () => ({ rows: [], total: 0 })),
+    getStudentDetail: vi.fn(async () => undefined),
+    listStudentGuardians: vi.fn(async () => undefined),
+    attachGuardian: vi.fn(async () => undefined),
+    updateStudent: vi.fn(async () => undefined),
+    archiveStudent: vi.fn(async () => undefined),
+  };
+}
 
 describe('staff and teacher assignment API access controls', () => {
   const app = createServer();
@@ -23,5 +178,144 @@ describe('staff and teacher assignment API access controls', () => {
     const response = await request(app).post('/api/v1/people/teacher-assignments').send({});
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
+  });
+});
+
+describe('staff and teacher assignment unit-level authorization and tenant context', () => {
+  let authRepo: AuthRepository;
+  let peopleRepo: PeopleRepository;
+  let app: Express;
+
+  beforeEach(() => {
+    authRepo = createMockAuthRepository();
+    peopleRepo = createMockPeopleRepository();
+    app = express();
+    app.use(express.json());
+    app.use('/api/v1/people', createPeopleRouter(peopleRepo, authRepo));
+    app.use(createErrorHandler());
+  });
+
+  it('denies cross-tenant staff listing and scopes queries by server institutionId', async () => {
+    const denied = await request(app)
+      .get('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set('x-institution-slug', 'school-beta');
+    expect(denied.status).toBe(403);
+    expect(denied.body.error.code).toBe('INSTITUTION_ACCESS_DENIED');
+
+    const alpha = await request(app)
+      .get('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set('x-institution-slug', 'school-alpha');
+    const beta = await request(app)
+      .get('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=beta-principal-token')
+      .set('x-institution-slug', 'school-beta');
+
+    expect(alpha.status).toBe(200);
+    expect(alpha.body.data[0].fullName).toBe('Alpha Staff');
+    expect(beta.status).toBe(200);
+    expect(beta.body.data[0].fullName).toBe('Beta Staff');
+    expect(peopleRepo.listStaff).toHaveBeenNthCalledWith(1, 'inst-alpha');
+    expect(peopleRepo.listStaff).toHaveBeenNthCalledWith(2, 'inst-beta');
+  });
+
+  it('enforces staff and teacher-assignment RBAC permissions', async () => {
+    const deniedStaffList = await request(app)
+      .get('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(deniedStaffList.status).toBe(403);
+
+    const deniedAvailableUsers = await request(app)
+      .get('/api/v1/people/available-staff-users')
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(deniedAvailableUsers.status).toBe(403);
+
+    const deniedMutations = await Promise.all([
+      request(app)
+        .post('/api/v1/people/staff')
+        .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+        .set('x-institution-slug', 'school-alpha')
+        .send({ fullName: 'Teacher Two' }),
+      request(app)
+        .patch(`/api/v1/people/staff/${UUID_STAFF}`)
+        .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+        .set('x-institution-slug', 'school-alpha')
+        .send({ fullName: 'Updated' }),
+      request(app)
+        .post(`/api/v1/people/staff/${UUID_STAFF}/archive`)
+        .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+        .set('x-institution-slug', 'school-alpha')
+        .send({ effectiveDate: '2026-06-01' }),
+      request(app)
+        .post('/api/v1/people/teacher-assignments')
+        .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+        .set('x-institution-slug', 'school-alpha')
+        .send({
+          staffId: UUID_STAFF,
+          classOfferingId: UUID_CLASS_OFFERING,
+          startsOn: '2026-04-01',
+        }),
+      request(app)
+        .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/end`)
+        .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+        .set('x-institution-slug', 'school-alpha')
+        .send({ endsOn: '2026-05-01' }),
+    ]);
+
+    for (const response of deniedMutations) {
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('FORBIDDEN');
+    }
+
+    const allowedAssignments = await request(app)
+      .get('/api/v1/people/teacher-assignments')
+      .set('Cookie', 'schoovanta_session=alpha-teacher-token')
+      .set('x-institution-slug', 'school-alpha');
+    expect(allowedAssignments.status).toBe(200);
+    expect(peopleRepo.listTeacherAssignments).toHaveBeenCalledWith('inst-alpha', undefined);
+  });
+
+  it('allows authorized principal mutations and preserves staff/assignment error mappings', async () => {
+    const createdStaff = await request(app)
+      .post('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ fullName: 'Teacher One', designation: 'TGT' });
+    expect(createdStaff.status).toBe(201);
+    expect(peopleRepo.createStaff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        institutionId: 'inst-alpha',
+        actorUserId: 'user-alpha-principal',
+      }),
+    );
+
+    vi.mocked(peopleRepo.createStaff).mockRejectedValueOnce(
+      Object.assign(new Error('no membership'), { code: 'STAFF_USER_MEMBERSHIP_REQUIRED' }),
+    );
+    const missingMembership = await request(app)
+      .post('/api/v1/people/staff')
+      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({ userId: UUID_STAFF, fullName: 'Teacher One' });
+    expect(missingMembership.status).toBe(422);
+    expect(missingMembership.body.error.code).toBe('STAFF_USER_MEMBERSHIP_REQUIRED');
+
+    vi.mocked(peopleRepo.createTeacherAssignment).mockRejectedValueOnce(
+      Object.assign(new Error('overlap'), { code: '23P01' }),
+    );
+    const assignmentOverlap = await request(app)
+      .post('/api/v1/people/teacher-assignments')
+      .set('Cookie', 'schoovanta_session=alpha-principal-token')
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        staffId: UUID_STAFF,
+        classOfferingId: UUID_CLASS_OFFERING,
+        startsOn: '2026-04-01',
+      });
+    expect(assignmentOverlap.status).toBe(409);
+    expect(assignmentOverlap.body.error.code).toBe('TEACHER_ASSIGNMENT_OVERLAP');
   });
 });
