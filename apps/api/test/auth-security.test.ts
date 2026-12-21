@@ -502,9 +502,9 @@ describe('Global CSRF & Origin integration on createServer()', () => {
     const token = signAccessToken('user-1', 'sess-1');
 
     const unauthenticated = await request(app).post('/api/v1/finance/payments').send({});
-    // The finance router is mounted; unauthenticated requests must be rejected by auth middleware.
-    expect(unauthenticated.status).toBe(401);
-    expect(unauthenticated.body.error.code).toBe('UNAUTHENTICATED');
+    // Legacy finance endpoints are intentionally unavailable before authentication.
+    expect(unauthenticated.status).toBe(404);
+    expect(unauthenticated.body.error.code).toBe('FEATURE_NOT_AVAILABLE');
 
     const missingCsrf = await request(app)
       .post('/api/v1/finance/payments')
