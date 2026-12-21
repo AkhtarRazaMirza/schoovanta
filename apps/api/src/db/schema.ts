@@ -4,6 +4,7 @@ export * from './schema/identity/sessions.js';
 export * from './schema/identity/session-refresh-tokens.js';
 export * from './schema/identity/account-lockouts.js';
 export * from './schema/identity/password-reset-tokens.js';
+export * from './schema/identity/institution-invitations.js';
 export * from './schema/tenant/institutions.js';
 export * from './schema/tenant/institution-settings.js';
 export * from './schema/tenant/institution-memberships.js';

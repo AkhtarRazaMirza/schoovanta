@@ -11,8 +11,12 @@ import {
   users,
   auditEvents,
   passwordResetTokens,
+  institutionInvitations,
+  platformRoleAssignments,
+  platformAuditEvents,
 } from '../../db/schema.js';
 import type { AuthRepository, InstitutionAuthContext } from './types.js';
+import { INVITATION_TTL_MS } from './invitations.js';
 
 export const authRepository: AuthRepository = {
   async findUserByEmail(email) {
@@ -282,6 +286,284 @@ export const authRepository: AuthRepository = {
       .update(sessions)
       .set({ revokedAt })
       .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+  },
+
+  async findPasswordChangeAccount(userId) {
+    const [user] = await db
+      .select({
+        id: users.id,
+        passwordHash: users.passwordHash,
+        isActive: users.isActive,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!user) return undefined;
+
+    const schoolRoles = await db
+      .select({ role: membershipRoles.role })
+      .from(membershipRoles)
+      .innerJoin(
+        institutionMemberships,
+        and(
+          eq(institutionMemberships.id, membershipRoles.membershipId),
+          eq(institutionMemberships.institutionId, membershipRoles.institutionId),
+        ),
+      )
+      .where(
+        and(eq(institutionMemberships.userId, userId), eq(institutionMemberships.status, 'active')),
+      );
+    const platformRoles = await db
+      .select({ role: platformRoleAssignments.role })
+      .from(platformRoleAssignments)
+      .where(eq(platformRoleAssignments.userId, userId));
+
+    const eligibleSchoolRoles = new Set([
+      'school_owner',
+      'principal',
+      'school_administrator',
+      'accountant',
+      'teacher',
+    ]);
+    return {
+      ...user,
+      eligible:
+        schoolRoles.some((row) => eligibleSchoolRoles.has(row.role)) || platformRoles.length > 0,
+    };
+  },
+
+  async changeOwnPassword(userId, expectedCurrentHash, nextPasswordHash, changedAt) {
+    return db.transaction(async (transaction) => {
+      const [user] = await transaction
+        .select({ id: users.id, passwordHash: users.passwordHash, isActive: users.isActive })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update')
+        .limit(1);
+      if (!user || !user.isActive || user.passwordHash !== expectedCurrentHash) return false;
+
+      await transaction
+        .update(users)
+        .set({ passwordHash: nextPasswordHash, updatedAt: changedAt })
+        .where(eq(users.id, userId));
+      await transaction
+        .update(sessions)
+        .set({ revokedAt: changedAt })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+
+      const memberships = await transaction
+        .select({ institutionId: institutionMemberships.institutionId })
+        .from(institutionMemberships)
+        .where(
+          and(
+            eq(institutionMemberships.userId, userId),
+            eq(institutionMemberships.status, 'active'),
+          ),
+        );
+      if (memberships.length > 0) {
+        await transaction.insert(auditEvents).values(
+          memberships.map(({ institutionId }) => ({
+            institutionId,
+            actorUserId: userId,
+            action: 'auth.password_changed',
+            resourceType: 'user',
+            resourceId: userId,
+            metadata: { sessionRevocation: 'all_active_sessions' },
+          })),
+        );
+      }
+
+      const platformRoles = await transaction
+        .select({ id: platformRoleAssignments.id })
+        .from(platformRoleAssignments)
+        .where(eq(platformRoleAssignments.userId, userId));
+      if (platformRoles.length > 0) {
+        await transaction.insert(platformAuditEvents).values({
+          actorUserId: userId,
+          action: 'auth.password_changed',
+          targetType: 'user',
+          targetId: userId,
+          metadata: { sessionRevocation: 'all_active_sessions' },
+        });
+      }
+      return true;
+    });
+  },
+
+  async createInvitation(input) {
+    const invitedEmail = input.invitedEmail.trim().toLowerCase();
+    const createdAt = new Date();
+    return db.transaction(async (transaction) => {
+      const revokedInvitations = await transaction
+        .update(institutionInvitations)
+        .set({ revokedAt: createdAt })
+        .where(
+          and(
+            eq(institutionInvitations.institutionId, input.institutionId),
+            eq(institutionInvitations.invitedEmail, invitedEmail),
+            eq(institutionInvitations.intendedRole, input.intendedRole),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+          ),
+        )
+        .returning({ id: institutionInvitations.id });
+      if (revokedInvitations.length > 0) {
+        await transaction.insert(auditEvents).values(
+          revokedInvitations.map(({ id }) => ({
+            institutionId: input.institutionId,
+            actorUserId: input.createdByUserId,
+            action: 'auth.invitation.revoked',
+            resourceType: 'institution_invitation',
+            resourceId: id,
+            metadata: { reason: 'reissued' },
+          })),
+        );
+      }
+      const [invitation] = await transaction
+        .insert(institutionInvitations)
+        .values({
+          institutionId: input.institutionId,
+          invitedEmail,
+          intendedRole: input.intendedRole,
+          tokenHash: input.tokenHash,
+          expiresAt: new Date(createdAt.getTime() + INVITATION_TTL_MS),
+          createdByUserId: input.createdByUserId,
+        })
+        .returning({ id: institutionInvitations.id });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.createdByUserId,
+        action: 'auth.invitation.created',
+        resourceType: 'institution_invitation',
+        resourceId: invitation.id,
+        metadata: {
+          invitedEmail,
+          intendedRole: input.intendedRole,
+          expiresAt: new Date(createdAt.getTime() + INVITATION_TTL_MS).toISOString(),
+        },
+      });
+      return invitation.id;
+    });
+  },
+
+  async revokeInvitation(institutionId, invitationId, actorUserId, revokedAt) {
+    return db.transaction(async (transaction) => {
+      const [invitation] = await transaction
+        .update(institutionInvitations)
+        .set({ revokedAt })
+        .where(
+          and(
+            eq(institutionInvitations.id, invitationId),
+            eq(institutionInvitations.institutionId, institutionId),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+          ),
+        )
+        .returning({ id: institutionInvitations.id });
+      if (!invitation) return false;
+      await transaction.insert(auditEvents).values({
+        institutionId,
+        actorUserId,
+        action: 'auth.invitation.revoked',
+        resourceType: 'institution_invitation',
+        resourceId: invitation.id,
+        metadata: { reason: 'revoked_by_authorized_actor' },
+      });
+      return true;
+    });
+  },
+
+  async acceptInvitation(tokenHash, acceptedAt, authenticatedUserId, newAccount) {
+    return db.transaction(async (transaction) => {
+      const [invitation] = await transaction
+        .select({
+          id: institutionInvitations.id,
+          institutionId: institutionInvitations.institutionId,
+          invitedEmail: institutionInvitations.invitedEmail,
+          intendedRole: institutionInvitations.intendedRole,
+          expiresAt: institutionInvitations.expiresAt,
+          acceptedAt: institutionInvitations.acceptedAt,
+          revokedAt: institutionInvitations.revokedAt,
+        })
+        .from(institutionInvitations)
+        .where(eq(institutionInvitations.tokenHash, tokenHash))
+        .for('update')
+        .limit(1);
+
+      if (!invitation) return { status: 'invalid' as const };
+      if (invitation.revokedAt) return { status: 'revoked' as const };
+      if (invitation.acceptedAt) return { status: 'already_used' as const };
+      if (invitation.expiresAt <= acceptedAt) return { status: 'expired' as const };
+
+      const [existingUser] = await transaction
+        .select({
+          id: users.id,
+          isActive: users.isActive,
+        })
+        .from(users)
+        .where(sql`lower(${users.email}) = ${invitation.invitedEmail.toLowerCase()}`)
+        .limit(1);
+
+      let userId: string;
+      let accountCreated = false;
+      if (existingUser) {
+        if (!authenticatedUserId) return { status: 'authentication_required' as const };
+        if (existingUser.id !== authenticatedUserId) {
+          return { status: 'recipient_mismatch' as const };
+        }
+        if (!existingUser.isActive) return { status: 'account_inactive' as const };
+        userId = existingUser.id;
+        await transaction
+          .update(users)
+          .set({ emailVerifiedAt: acceptedAt, updatedAt: acceptedAt })
+          .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)));
+      } else {
+        if (authenticatedUserId) return { status: 'recipient_mismatch' as const };
+        if (!newAccount) return { status: 'account_setup_required' as const };
+        const [createdUser] = await transaction
+          .insert(users)
+          .values({
+            email: invitation.invitedEmail,
+            fullName: newAccount.fullName.trim(),
+            passwordHash: newAccount.passwordHash,
+            emailVerifiedAt: acceptedAt,
+            isActive: true,
+          })
+          .onConflictDoNothing()
+          .returning({ id: users.id });
+        if (!createdUser) return { status: 'authentication_required' as const };
+        userId = createdUser.id;
+        accountCreated = true;
+      }
+
+      await transaction
+        .update(institutionInvitations)
+        .set({ acceptedAt, acceptedByUserId: userId })
+        .where(
+          and(
+            eq(institutionInvitations.id, invitation.id),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+          ),
+        );
+      await transaction.insert(auditEvents).values({
+        institutionId: invitation.institutionId,
+        actorUserId: userId,
+        action: 'auth.invitation.accepted',
+        resourceType: 'institution_invitation',
+        resourceId: invitation.id,
+        metadata: { intendedRole: invitation.intendedRole, accountCreated },
+      });
+
+      return {
+        status: 'accepted' as const,
+        invitationId: invitation.id,
+        institutionId: invitation.institutionId,
+        userId,
+        intendedRole: invitation.intendedRole,
+        accountCreated,
+      };
+    });
   },
 
   async createPasswordResetToken(userId, tokenHash, expiresAt) {
