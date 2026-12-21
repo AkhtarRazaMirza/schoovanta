@@ -468,4 +468,129 @@ describe('Day 4 PostgreSQL authentication and session integration (requires 0026
       await db.delete(users).where(eq(users.id, user.id));
     }
   });
+
+  it('preserves active one-hour password-reset rate-limit buckets until the window expires', async () => {
+    const { createHash } = await import('node:crypto');
+    const express = (await import('express')).default;
+    const request = (await import('supertest')).default;
+    const {
+      AUTH_RATE_LIMITS,
+      cleanupExpiredAccountLockouts,
+      createLoginRateLimiter,
+      createPostgresAccountLockoutStore,
+    } = await import('../src/modules/auth/rate-limit.js');
+
+    const store = createPostgresAccountLockoutStore();
+    const scope = `db-hourly-cleanup-${Date.now()}`;
+    const testIp = '198.51.100.42';
+    const expectedIpKey =
+      'rl:' + createHash('sha256').update(`${scope}:ip:${testIp}`).digest('hex');
+    const t0 = Date.now();
+
+    const limiter = createLoginRateLimiter({
+      ...AUTH_RATE_LIMITS.passwordResetRequest,
+      scope,
+      trustedClientIpHeader: 'cf-connecting-ip',
+      store,
+      now: () => t0,
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.post('/password-reset/request', limiter.middleware, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+
+    try {
+      const res = await request(app)
+        .post('/password-reset/request')
+        .set('cf-connecting-ip', testIp)
+        .send({ email: 'reset-cleanup@schoovanta.test' });
+      expect(res.status).toBe(200);
+
+      const created = await store.get(expectedIpKey);
+      expect(created?.failedCount).toBe(1);
+      expect(created?.lockedUntil).toBeNull();
+
+      // 59 minutes later: active hourly bucket must NOT be deleted.
+      await cleanupExpiredAccountLockouts(t0 + 59 * 60 * 1000);
+      expect((await store.get(expectedIpKey))?.failedCount).toBe(1);
+
+      // 1 ms before 1 hour expires: active hourly bucket must still NOT be deleted.
+      await cleanupExpiredAccountLockouts(t0 + AUTH_RATE_LIMITS.passwordResetRequest.windowMs - 1);
+      expect((await store.get(expectedIpKey))?.failedCount).toBe(1);
+
+      // At exact 1-hour expiry boundary: bucket is expired and cleaned up.
+      await cleanupExpiredAccountLockouts(t0 + AUTH_RATE_LIMITS.passwordResetRequest.windowMs);
+      expect(await store.get(expectedIpKey)).toBeUndefined();
+    } finally {
+      await store.reset(expectedIpKey);
+    }
+  });
+
+  it('enforces atomic rate limit across two independent instances sharing PostgreSQL', async () => {
+    const { createHash } = await import('node:crypto');
+    const express = (await import('express')).default;
+    const request = (await import('supertest')).default;
+    const { AUTH_RATE_LIMITS, createLoginRateLimiter, createPostgresAccountLockoutStore } =
+      await import('../src/modules/auth/rate-limit.js');
+
+    const storeA = createPostgresAccountLockoutStore();
+    const storeB = createPostgresAccountLockoutStore();
+    const scope = `db-multi-instance-${Date.now()}`;
+    const testIp = '198.51.100.77';
+    const expectedIpKey =
+      'rl:' + createHash('sha256').update(`${scope}:ip:${testIp}`).digest('hex');
+    const t0 = Date.now();
+
+    const limiterA = createLoginRateLimiter({
+      ...AUTH_RATE_LIMITS.passwordResetRequest,
+      scope,
+      trustedClientIpHeader: 'cf-connecting-ip',
+      store: storeA,
+      now: () => t0,
+    });
+    const limiterB = createLoginRateLimiter({
+      ...AUTH_RATE_LIMITS.passwordResetRequest,
+      scope,
+      trustedClientIpHeader: 'cf-connecting-ip',
+      store: storeB,
+      now: () => t0,
+    });
+
+    const appA = express();
+    appA.use(express.json());
+    appA.post('/password-reset/request', limiterA.middleware, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+
+    const appB = express();
+    appB.use(express.json());
+    appB.post('/password-reset/request', limiterB.middleware, (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+
+    try {
+      const requests = Array.from({ length: 12 }, (_, idx) => {
+        const targetApp = idx % 2 === 0 ? appA : appB;
+        return request(targetApp)
+          .post('/password-reset/request')
+          .set('cf-connecting-ip', testIp)
+          .send({ email: 'concurrent-reset@schoovanta.test' });
+      });
+
+      const responses = await Promise.all(requests);
+      const accepted = responses.filter((r) => r.status === 200);
+      const rejected = responses.filter((r) => r.status === 429);
+
+      expect(accepted).toHaveLength(AUTH_RATE_LIMITS.passwordResetRequest.maxPerIp);
+      expect(rejected).toHaveLength(12 - AUTH_RATE_LIMITS.passwordResetRequest.maxPerIp);
+      for (const r of rejected) {
+        expect(r.body.error.code).toBe('RATE_LIMITED');
+        expect(Number(r.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+      }
+    } finally {
+      await storeA.reset(expectedIpKey);
+    }
+  });
 });

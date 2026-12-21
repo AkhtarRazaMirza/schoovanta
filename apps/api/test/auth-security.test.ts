@@ -349,7 +349,7 @@ describe('HTTP route integration: scrypt-to-bcrypt upgrade and 20-attempt accoun
     );
   });
 
-  it('enforces 20 failed attempts per account in /login without IP limiter blocking at 5', async () => {
+  it('enforces the approved 10 attempts per IP in /login', async () => {
     const account = {
       id: 'user-1',
       email: 'owner@example.com',
@@ -373,7 +373,7 @@ describe('HTTP route integration: scrypt-to-bcrypt upgrade and 20-attempt accoun
     app.use(express.json());
     app.use('/api/v1/auth', createAuthRouter(repo));
 
-    for (let i = 1; i <= 19; i++) {
+    for (let i = 1; i <= 10; i++) {
       const res = await request(app)
         .post('/api/v1/auth/login')
         .set('Origin', 'http://localhost:3000')
@@ -387,7 +387,7 @@ describe('HTTP route integration: scrypt-to-bcrypt upgrade and 20-attempt accoun
       expect(res.status).toBe(401);
     }
 
-    const res20 = await request(app)
+    const res11 = await request(app)
       .post('/api/v1/auth/login')
       .set('Origin', 'http://localhost:3000')
       .set('Cookie', 'schoovanta_csrf=test-csrf-token')
@@ -397,9 +397,9 @@ describe('HTTP route integration: scrypt-to-bcrypt upgrade and 20-attempt accoun
         password: 'Wrong-Password!',
         institutionSlug: 'green-valley',
       });
-    expect(res20.status).toBe(429);
-    expect(res20.body.error.code).toBe('RATE_LIMITED');
-    expect(Number(res20.headers['retry-after'])).toBeGreaterThan(3500);
+    expect(res11.status).toBe(429);
+    expect(res11.body.error.code).toBe('RATE_LIMITED');
+    expect(Number(res11.headers['retry-after'])).toBeGreaterThan(800);
   });
 });
 
@@ -502,9 +502,9 @@ describe('Global CSRF & Origin integration on createServer()', () => {
     const token = signAccessToken('user-1', 'sess-1');
 
     const unauthenticated = await request(app).post('/api/v1/finance/payments').send({});
-    // The finance router is mounted; unauthenticated requests must be rejected by auth middleware.
-    expect(unauthenticated.status).toBe(401);
-    expect(unauthenticated.body.error.code).toBe('UNAUTHENTICATED');
+    // Legacy finance endpoints are intentionally unavailable before authentication.
+    expect(unauthenticated.status).toBe(404);
+    expect(unauthenticated.body.error.code).toBe('FEATURE_NOT_AVAILABLE');
 
     const missingCsrf = await request(app)
       .post('/api/v1/finance/payments')

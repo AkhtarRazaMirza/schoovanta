@@ -32,6 +32,7 @@ import {
   requirePermission,
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
+import { requireLegacyFinanceRelease } from './legacy-finance-policy.js';
 
 const dateSchema = z.iso.date();
 const createCategorySchema = z
@@ -128,6 +129,9 @@ function dbCode(error: unknown): string | undefined {
 export function createFinanceRouter(): Router {
   const router = Router();
   const requireSchool = [createRequireSession(), createRequireInstitution()];
+
+  // Legacy finance routes are not exposed in V1; new DEC-037 routes will be separate.
+  router.use(requireLegacyFinanceRelease);
 
   router.get(
     '/students',

@@ -3,6 +3,7 @@ import type { Server } from 'node:http';
 import { env } from './config/env.js';
 import { db, pool } from './config/db.js';
 import { createServer } from './config/server.js';
+import { createShutdownHandler } from './config/lifecycle.js';
 import { logApplicationEvent } from './http/logger.js';
 
 async function startServer(): Promise<Server> {
@@ -24,27 +25,19 @@ async function startServer(): Promise<Server> {
 
 async function main(): Promise<void> {
   const server = await startServer();
-
   logApplicationEvent('info', 'api.started');
 
-  const shutdown = (): void => {
-    logApplicationEvent('info', 'api.shutdown_started');
-
-    // Stop accepting new requests before closing the database pool.
-    server.close(async (error) => {
-      if (error) {
-        logApplicationEvent('error', 'api.shutdown_server_failed');
-        process.exitCode = 1;
-      }
-
-      try {
-        await pool.end();
-      } catch {
-        logApplicationEvent('error', 'api.shutdown_database_pool_failed');
-        process.exitCode = 1;
-      }
-    });
-  };
+  const shutdown = createShutdownHandler({
+    server,
+    endPool: () => pool.end(),
+    log: logApplicationEvent,
+    setExitCode: (code) => {
+      process.exitCode = code;
+    },
+    forceExit: (code) => {
+      process.exit(code);
+    },
+  });
 
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

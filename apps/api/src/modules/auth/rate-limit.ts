@@ -1,21 +1,38 @@
 import type { NextFunction, Request, Response } from 'express';
 import { eq, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { db } from '../../config/db.js';
 import { accountLockouts } from '../../db/schema.js';
 import { sendError } from '../../http/responses.js';
 
-type Bucket = { count: number; resetAt: number };
 type RateLimitOptions = {
   windowMs?: number;
   maxPerIp?: number;
   maxPerIpAndEmail?: number;
+  trustedClientIpHeader?: string;
+  scope?: string;
+  store?: AccountLockoutStore;
   now?: () => number;
 };
 
 export const ACCOUNT_FAILURE_WINDOW_MS = 5 * 60 * 1000;
 export const ACCOUNT_MAX_FAILED_ATTEMPTS = 20;
 export const ACCOUNT_COOLDOWN_MS = 60 * 60 * 1000;
+
+export const AUTH_RATE_LIMITS = {
+  // Approved by DEC-041 (enforced per trusted client IP):
+  login: { windowMs: 15 * 60 * 1000, maxPerIp: 10 },
+  passwordResetRequest: { windowMs: 60 * 60 * 1000, maxPerIp: 5 },
+  invitationAcceptance: { windowMs: 15 * 60 * 1000, maxPerIp: 10 },
+  // Safe engineering defaults (not separately specified in DEC-041):
+  passwordResetConfirm: { windowMs: 15 * 60 * 1000, maxPerIp: 10 },
+  passwordChange: { windowMs: 15 * 60 * 1000, maxPerIp: 10 },
+} as const;
+
+// The longest configured request window is one hour. Keep inactive shared
+// counters for at least that long so cleanup cannot erase a live hourly bucket.
+export const MAX_AUTH_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
 export function buildAccountLockoutKey(
   institutionSlug: string,
@@ -168,7 +185,7 @@ export function createPostgresAccountLockoutStore(): AccountLockoutStore {
 
 export async function cleanupExpiredAccountLockouts(
   nowMs = Date.now(),
-  windowMs = ACCOUNT_FAILURE_WINDOW_MS,
+  windowMs = MAX_AUTH_RATE_LIMIT_WINDOW_MS,
 ): Promise<void> {
   const nowDate = new Date(nowMs);
   const windowCutoff = new Date(nowMs - windowMs);
@@ -228,89 +245,92 @@ export function createLoginRateLimiter(options: RateLimitOptions = {}) {
   const maxPerIp = options.maxPerIp ?? 100;
   const maxPerIpAndEmail = options.maxPerIpAndEmail;
   const now = options.now ?? Date.now;
-  const buckets = new Map<string, Bucket>();
+  const store = options.store ?? createInMemoryAccountLockoutStore();
 
   function getKeyParts(request: Request) {
-    const ip = request.socket.remoteAddress ?? 'unknown';
+    const forwardedClientIp = options.trustedClientIpHeader
+      ? request.get(options.trustedClientIpHeader)?.trim()
+      : undefined;
+    const ip =
+      forwardedClientIp && isIP(forwardedClientIp) !== 0
+        ? forwardedClientIp
+        : (request.socket.remoteAddress ?? 'unknown');
     const rawIdentifier =
       typeof request.body?.identifier === 'string'
         ? request.body.identifier
         : typeof request.body?.email === 'string'
           ? request.body.email
-          : '';
-    const email = rawIdentifier.trim().toLowerCase();
-    return { ipKey: `ip:${ip}`, identityKey: `identity:${ip}:${email}` };
+          : typeof request.body?.token === 'string'
+            ? request.body.token
+            : '';
+    const authenticatedUserId = (request as Request & { auth?: { user?: { id?: string } } }).auth
+      ?.user?.id;
+    const identifier =
+      typeof request.body?.token === 'string'
+        ? request.body.token.trim()
+        : rawIdentifier.trim().toLowerCase() || authenticatedUserId || '';
+    const hashKey = (value: string) => 'rl:' + createHash('sha256').update(value).digest('hex');
+    return {
+      ipKey: hashKey((options.scope ?? 'default') + ':ip:' + ip),
+      identityKey: identifier
+        ? hashKey((options.scope ?? 'default') + ':identity:' + ip + ':' + identifier)
+        : undefined,
+    };
   }
 
-  function getActiveBucket(key: string, timestamp: number): Bucket | undefined {
-    const bucket = buckets.get(key);
-    if (!bucket) return undefined;
-    if (bucket.resetAt <= timestamp) {
-      buckets.delete(key);
-      return undefined;
-    }
-    return bucket;
-  }
+  const middleware = async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      const timestamp = now();
+      const { ipKey, identityKey } = getKeyParts(request);
+      const limits = [
+        { key: ipKey, max: maxPerIp },
+        ...(identityKey && maxPerIpAndEmail !== undefined
+          ? [{ key: identityKey, max: maxPerIpAndEmail }]
+          : []),
+      ];
 
-  function increment(key: string, timestamp: number): Bucket {
-    const current = getActiveBucket(key, timestamp);
-    const next = current
-      ? { count: current.count + 1, resetAt: current.resetAt }
-      : { count: 1, resetAt: timestamp + windowMs };
-    buckets.set(key, next);
-    return next;
-  }
-
-  const middleware = (request: Request, response: Response, next: NextFunction) => {
-    const timestamp = now();
-    if (buckets.size > 5_000) {
-      for (const [key, bucket] of buckets) {
-        if (bucket.resetAt <= timestamp) buckets.delete(key);
+      for (const limit of limits) {
+        const existing = await store.get(limit.key);
+        if (existing?.lockedUntil && existing.lockedUntil > timestamp) {
+          response.setHeader(
+            'Retry-After',
+            String(Math.max(1, Math.ceil((existing.lockedUntil - timestamp) / 1000))),
+          );
+          sendError(response, 429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
+          return;
+        }
       }
-      while (buckets.size > 10_000) {
-        const oldestKey = buckets.keys().next().value as string | undefined;
-        if (!oldestKey) break;
-        buckets.delete(oldestKey);
+
+      for (const limit of limits) {
+        // The extra attempt is the first rejected request. The atomic upsert means
+        // concurrent requests on separate API replicas cannot exceed the limit.
+        const updated = await store.recordFailure(
+          limit.key,
+          timestamp,
+          windowMs,
+          limit.max + 1,
+          windowMs,
+        );
+        if (updated.failedCount > limit.max) {
+          const retryAt = updated.lockedUntil ?? timestamp + windowMs;
+          response.setHeader(
+            'Retry-After',
+            String(Math.max(1, Math.ceil((retryAt - timestamp) / 1000))),
+          );
+          sendError(response, 429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
+          return;
+        }
       }
-    }
-    const { ipKey, identityKey } = getKeyParts(request);
-    const ipBucket = getActiveBucket(ipKey, timestamp);
-    const identityBucket = getActiveBucket(identityKey, timestamp);
-    const blockedBucket =
-      ipBucket && ipBucket.count >= maxPerIp
-        ? ipBucket
-        : maxPerIpAndEmail !== undefined &&
-            identityBucket &&
-            identityBucket.count >= maxPerIpAndEmail
-          ? identityBucket
-          : undefined;
 
-    if (blockedBucket) {
-      response.setHeader(
-        'Retry-After',
-        String(Math.max(1, Math.ceil((blockedBucket.resetAt - timestamp) / 1000))),
-      );
-      sendError(response, 429, 'RATE_LIMITED', 'Too many sign-in attempts. Try again later.');
-      return;
-    }
-
-    increment(ipKey, timestamp);
-    if (identityKey.endsWith(':')) {
       next();
-      return;
+    } catch (error) {
+      next(error);
     }
-    increment(identityKey, timestamp);
-    next();
   };
 
-  const reset = (request: Request) => {
-    const { ipKey, identityKey } = getKeyParts(request);
-    buckets.delete(identityKey);
-    const ipBucket = buckets.get(ipKey);
-    if (ipBucket && ipBucket.count > 0) {
-      ipBucket.count -= 1;
-      if (ipBucket.count === 0) buckets.delete(ipKey);
-    }
+  const reset = async (request: Request) => {
+    const { identityKey } = getKeyParts(request);
+    if (identityKey) await store.reset(identityKey);
   };
 
   return { middleware, reset };

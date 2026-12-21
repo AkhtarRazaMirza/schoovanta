@@ -190,6 +190,20 @@
       "when": 1797594487750,
       "tag": "0026_auth_session_security",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797842052273,
+      "tag": "0027_auth_invitations",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797842220767,
+      "tag": "0028_invitation_pending_unique",
+      "breakpoints": true
     }
   ]
 }

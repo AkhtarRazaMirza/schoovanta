@@ -23,10 +23,16 @@ import {
   createAccountLockoutManager,
   createInMemoryAccountLockoutStore,
   createLoginRateLimiter,
+  AUTH_RATE_LIMITS,
   createPostgresAccountLockoutStore,
   type AccountLockoutStore,
 } from './rate-limit.js';
-import { ACCESS_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_MS, signAccessToken } from './jwt.js';
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_MS,
+  signAccessToken,
+  verifyAccessToken,
+} from './jwt.js';
 import {
   buildCsrfCookie,
   clearCsrfCookie,
@@ -35,6 +41,7 @@ import {
 } from './csrf.js';
 import { sendPasswordResetEmail } from './password-reset-email.js';
 import { logApplicationEvent } from '../../http/logger.js';
+import { hashInvitationToken } from './invitations.js';
 
 const loginSchema = z
   .object({
@@ -57,6 +64,21 @@ const passwordResetConfirmSchema = z
   .object({
     token: z.string().min(40).max(128),
     newPassword: z.string().min(12).max(1024),
+  })
+  .strict();
+
+const passwordChangeSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(1024),
+    newPassword: z.string().min(12).max(1024),
+  })
+  .strict();
+
+const invitationAcceptanceSchema = z
+  .object({
+    token: z.string().min(40).max(128),
+    fullName: z.string().trim().min(1).max(160).optional(),
+    newPassword: z.string().min(12).max(1024).optional(),
   })
   .strict();
 
@@ -100,11 +122,24 @@ type PasswordResetMailer = (email: string, fullName: string, token: string) => P
 export function createAuthRouter(
   repository: AuthRepository = authRepository,
   passwordResetMailer: PasswordResetMailer = sendPasswordResetEmail,
-  options: { lockoutStore?: AccountLockoutStore } = {},
+  options: { lockoutStore?: AccountLockoutStore; rateLimitStore?: AccountLockoutStore } = {},
 ): Router {
   const router = Router();
   const isProduction = env.NODE_ENV === 'production';
-  const loginRateLimit = createLoginRateLimiter();
+  // Render's public ingress is behind Cloudflare, which overwrites CF-Connecting-IP.
+  // Do not trust the caller-controlled X-Forwarded-For chain for security limits.
+  const trustedClientIpHeader = isProduction ? 'cf-connecting-ip' : undefined;
+  const rateLimitStore =
+    options.rateLimitStore ??
+    (repository === authRepository
+      ? createPostgresAccountLockoutStore()
+      : createInMemoryAccountLockoutStore());
+  const loginRateLimit = createLoginRateLimiter({
+    ...AUTH_RATE_LIMITS.login,
+    scope: 'auth:login',
+    trustedClientIpHeader,
+    store: rateLimitStore,
+  });
   const lockoutStore =
     options.lockoutStore ??
     (repository === authRepository
@@ -112,11 +147,30 @@ export function createAuthRouter(
       : createInMemoryAccountLockoutStore());
   const accountLockout = createAccountLockoutManager({ store: lockoutStore });
   const passwordResetRateLimit = createLoginRateLimiter({
-    windowMs: 15 * 60 * 1000,
-    maxPerIp: 10,
-    maxPerIpAndEmail: 3,
+    ...AUTH_RATE_LIMITS.passwordResetRequest,
+    scope: 'auth:password-reset-request',
+    trustedClientIpHeader,
+    store: rateLimitStore,
   });
   const csrfAndOriginGuard = createCsrfAndOriginMiddleware({ allowedOrigin: env.CLIENT_URL });
+  const passwordResetConfirmRateLimit = createLoginRateLimiter({
+    ...AUTH_RATE_LIMITS.passwordResetConfirm,
+    scope: 'auth:password-reset-confirm',
+    trustedClientIpHeader,
+    store: rateLimitStore,
+  });
+  const invitationAcceptanceRateLimit = createLoginRateLimiter({
+    ...AUTH_RATE_LIMITS.invitationAcceptance,
+    scope: 'auth:invitation-acceptance',
+    trustedClientIpHeader,
+    store: rateLimitStore,
+  });
+  const passwordChangeRateLimit = createLoginRateLimiter({
+    ...AUTH_RATE_LIMITS.passwordChange,
+    scope: 'auth:password-change',
+    trustedClientIpHeader,
+    store: rateLimitStore,
+  });
 
   router.use((_request, response, next) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -215,7 +269,7 @@ export function createAuthRouter(
         const csrfToken = createCsrfToken();
 
         await accountLockout.reset(lockoutKey);
-        loginRateLimit.reset(request);
+        await loginRateLimit.reset(request);
 
         response.setHeader(
           'Set-Cookie',
@@ -318,42 +372,258 @@ export function createAuthRouter(
     },
   );
 
-  router.post('/password-reset/confirm', csrfAndOriginGuard, async (request, response) => {
-    const parsed = passwordResetConfirmSchema.safeParse(request.body);
-    if (!parsed.success) {
-      sendError(
-        response,
-        400,
-        'VALIDATION_ERROR',
-        'Provide a valid reset token and a password of at least 12 characters.',
+  router.post(
+    '/password-reset/confirm',
+    csrfAndOriginGuard,
+    passwordResetConfirmRateLimit.middleware,
+    async (request, response) => {
+      const parsed = passwordResetConfirmSchema.safeParse(request.body);
+      if (!parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid reset token and a password of at least 12 characters.',
+        );
+        return;
+      }
+
+      const token = await repository.findPasswordResetToken(hashSessionToken(parsed.data.token));
+      if (!token) {
+        sendError(
+          response,
+          400,
+          'RESET_TOKEN_INVALID',
+          'This reset link is invalid or has expired.',
+        );
+        return;
+      }
+
+      const passwordHash = await hashPassword(parsed.data.newPassword);
+      const completed = await repository.completePasswordReset(
+        token.id,
+        token.userId,
+        passwordHash,
+        new Date(),
       );
-      return;
-    }
+      if (!completed) {
+        sendError(
+          response,
+          400,
+          'RESET_TOKEN_INVALID',
+          'This reset link is invalid or has expired.',
+        );
+        return;
+      }
 
-    const token = await repository.findPasswordResetToken(hashSessionToken(parsed.data.token));
-    if (!token) {
-      sendError(response, 400, 'RESET_TOKEN_INVALID', 'This reset link is invalid or has expired.');
-      return;
-    }
+      response.setHeader('Set-Cookie', clearAuthCookies(isProduction));
+      sendSuccess(response, { passwordUpdated: true, sessionsRevoked: true });
+    },
+  );
 
-    const passwordHash = await hashPassword(parsed.data.newPassword);
-    const completed = await repository.completePasswordReset(
-      token.id,
-      token.userId,
-      passwordHash,
-      new Date(),
-    );
-    if (!completed) {
-      sendError(response, 400, 'RESET_TOKEN_INVALID', 'This reset link is invalid or has expired.');
-      return;
-    }
+  router.post(
+    '/invitations/accept',
+    csrfAndOriginGuard,
+    invitationAcceptanceRateLimit.middleware,
+    async (request, response, next) => {
+      try {
+        const parsed = invitationAcceptanceSchema.safeParse(request.body);
+        if (!parsed.success) {
+          sendError(
+            response,
+            400,
+            'VALIDATION_ERROR',
+            'Provide a valid invitation token and account details.',
+          );
+          return;
+        }
 
-    response.setHeader('Set-Cookie', clearAuthCookies(isProduction));
-    sendSuccess(response, { passwordUpdated: true, sessionsRevoked: true });
-  });
+        let authenticatedUserId: string | undefined;
+        const accessJwt = readCookie(request, ACCESS_COOKIE_NAME);
+        if (accessJwt) {
+          const claims = verifyAccessToken(accessJwt);
+          if (!claims || !repository.findSessionById) {
+            response.setHeader('Set-Cookie', clearAuthCookies(isProduction));
+            sendError(response, 401, 'SESSION_INVALID', 'Sign in again to accept this invitation.');
+            return;
+          }
+          const activeSession = await repository.findSessionById(claims.sid);
+          if (
+            !activeSession ||
+            activeSession.revokedAt !== null ||
+            activeSession.expiresAt <= new Date() ||
+            activeSession.isActive === false
+          ) {
+            response.setHeader('Set-Cookie', clearAuthCookies(isProduction));
+            sendError(response, 401, 'SESSION_INVALID', 'Sign in again to accept this invitation.');
+            return;
+          }
+          authenticatedUserId = activeSession.userId;
+          if (parsed.data.fullName !== undefined || parsed.data.newPassword !== undefined) {
+            sendError(
+              response,
+              400,
+              'VALIDATION_ERROR',
+              'Existing accounts must accept invitations while signed in; password changes use the password-change endpoint.',
+            );
+            return;
+          }
+        }
+
+        const newAccount =
+          !authenticatedUserId && parsed.data.fullName && parsed.data.newPassword
+            ? {
+                fullName: parsed.data.fullName,
+                passwordHash: await hashPassword(parsed.data.newPassword),
+              }
+            : undefined;
+        if (!repository.acceptInvitation) {
+          sendError(
+            response,
+            503,
+            'INVITATION_ACCEPTANCE_UNAVAILABLE',
+            'Invitation acceptance is unavailable.',
+          );
+          return;
+        }
+        const result = await repository.acceptInvitation(
+          hashInvitationToken(parsed.data.token),
+          new Date(),
+          authenticatedUserId,
+          newAccount,
+        );
+
+        if (result.status !== 'accepted') {
+          const failures = {
+            invalid: [400, 'INVITATION_INVALID', 'This invitation is invalid.'],
+            expired: [400, 'INVITATION_EXPIRED', 'This invitation has expired.'],
+            revoked: [400, 'INVITATION_REVOKED', 'This invitation has been revoked.'],
+            already_used: [
+              409,
+              'INVITATION_ALREADY_USED',
+              'This invitation has already been accepted.',
+            ],
+            authentication_required: [
+              401,
+              'AUTHENTICATION_REQUIRED',
+              'Sign in with the invited email address to accept this invitation.',
+            ],
+            recipient_mismatch: [
+              403,
+              'INVITATION_RECIPIENT_MISMATCH',
+              'This invitation belongs to a different email address.',
+            ],
+            account_inactive: [
+              403,
+              'ACCOUNT_INACTIVE',
+              'This account is inactive. Contact your school administrator.',
+            ],
+            account_setup_required: [
+              400,
+              'ACCOUNT_SETUP_REQUIRED',
+              'Provide your name and a password to activate your account.',
+            ],
+          } as const;
+          const [status, code, message] = failures[result.status];
+          sendError(response, status, code, message);
+          return;
+        }
+
+        sendSuccess(response, {
+          invitationAccepted: true,
+          accountCreated: result.accountCreated,
+        });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   const requireSession = createRequireSession(repository);
   const requireAuth = [requireSession, createRequireInstitution(repository)];
+
+  router.post(
+    '/password/change',
+    csrfAndOriginGuard,
+    requireSession,
+    passwordChangeRateLimit.middleware,
+    async (request, response, next) => {
+      try {
+        const parsed = passwordChangeSchema.safeParse(request.body);
+        if (!parsed.success) {
+          sendError(
+            response,
+            400,
+            'VALIDATION_ERROR',
+            'Provide your current password and a new password of at least 12 characters.',
+          );
+          return;
+        }
+        const auth = (request as AuthenticatedRequest).auth!;
+        if (!repository.findPasswordChangeAccount || !repository.changeOwnPassword) {
+          sendError(
+            response,
+            503,
+            'PASSWORD_CHANGE_UNAVAILABLE',
+            'Password changes are unavailable.',
+          );
+          return;
+        }
+        const account = await repository.findPasswordChangeAccount(auth.user.id);
+        if (!account || !account.isActive || !account.eligible || !account.passwordHash) {
+          sendError(
+            response,
+            403,
+            'PASSWORD_CHANGE_NOT_ALLOWED',
+            'This account is not permitted to change its own password.',
+          );
+          return;
+        }
+        const currentPasswordValid = await verifyPassword(
+          parsed.data.currentPassword,
+          account.passwordHash,
+        );
+        if (!currentPasswordValid) {
+          sendError(
+            response,
+            401,
+            'CURRENT_PASSWORD_INVALID',
+            'Your current password is incorrect.',
+          );
+          return;
+        }
+        if (await verifyPassword(parsed.data.newPassword, account.passwordHash)) {
+          sendError(
+            response,
+            400,
+            'PASSWORD_UNCHANGED',
+            'Choose a password different from your current password.',
+          );
+          return;
+        }
+        const nextPasswordHash = await hashPassword(parsed.data.newPassword);
+        const changed = await repository.changeOwnPassword(
+          auth.user.id,
+          account.passwordHash,
+          nextPasswordHash,
+          new Date(),
+        );
+        if (!changed) {
+          sendError(
+            response,
+            409,
+            'PASSWORD_CHANGE_CONFLICT',
+            'Your password changed in another request. Sign in again and retry.',
+          );
+          return;
+        }
+        response.setHeader('Set-Cookie', clearAuthCookies(isProduction));
+        sendSuccess(response, { passwordUpdated: true, sessionsRevoked: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get('/me', ...requireAuth, (request, response) => {
     const auth = (request as AuthenticatedRequest).auth!;
