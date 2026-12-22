@@ -50,25 +50,25 @@ export default function DashboardPage() {
 
   async function loadContext() {
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
-    if (!slug) {
-      router.replace('/login');
-      return;
-    }
     try {
       const response = await apiFetch(`${API_URL}/api/v1/auth/me`, {
         credentials: 'include',
-        headers: { 'x-institution-slug': slug },
+        headers: slug ? { 'x-institution-slug': slug } : undefined,
         cache: 'no-store',
       });
       const result = (await response.json()) as CurrentContext;
-      if (!response.ok || !result.data) {
+      if (!response.ok || !result.data || !result.data.institution) {
         sessionStorage.removeItem('schoovanta_institution_slug');
         router.replace('/login');
         return;
       }
+      sessionStorage.setItem('schoovanta_institution_slug', result.data.institution.slug);
       setContext(result.data);
       setAcademicSessionName(
-        await getActiveAcademicSessionName(slug, result.data.institution.permissions),
+        await getActiveAcademicSessionName(
+          result.data.institution.slug,
+          result.data.institution.permissions,
+        ),
       );
     } catch {
       setError('Unable to connect to the school workspace. Please retry.');

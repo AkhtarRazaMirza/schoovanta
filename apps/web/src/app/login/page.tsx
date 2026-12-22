@@ -22,16 +22,24 @@ const previewDashboards = [
 type LoginResponse = {
   data?: {
     user: { id: string; email: string; fullName: string };
-    institution: { id: string; name: string; slug: string; roles: string[] };
+    institution: { id: string; name: string; slug: string; roles: string[] } | null;
   };
   error?: { message?: string };
+};
+
+type WorkspaceOption = {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  workspaceMode: 'active' | 'onboarding_pending' | 'restricted';
 };
 
 export default function HomePage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [institutionSlug, setInstitutionSlug] = useState('');
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[] | null>(null);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [previewRole, setPreviewRole] = useState('principal');
@@ -51,6 +59,30 @@ export default function HomePage() {
     }
   }
 
+  async function selectWorkspace(workspace: WorkspaceOption) {
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const selectRes = await apiFetch(`${API_URL}/api/v1/auth/active-institution`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ institutionId: workspace.id }),
+      });
+      const selectBody = (await selectRes.json()) as { error?: { message?: string } };
+      if (!selectRes.ok) {
+        setError(selectBody.error?.message ?? 'Unable to open selected school workspace.');
+        return;
+      }
+      sessionStorage.setItem('schoovanta_institution_slug', workspace.slug);
+      router.push('/dashboard');
+    } catch {
+      setError('Could not connect to Schoovanta. Check your connection and try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError('');
@@ -61,7 +93,7 @@ export default function HomePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ email, password, institutionSlug }),
+        body: JSON.stringify({ email, password }),
       });
       const result = (await response.json()) as LoginResponse;
       if (!response.ok || !result.data) {
@@ -69,8 +101,22 @@ export default function HomePage() {
         return;
       }
 
-      sessionStorage.setItem('schoovanta_institution_slug', result.data.institution.slug);
-      router.push('/dashboard');
+      const mineRes = await apiFetch(`${API_URL}/api/v1/institutions/mine`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const mineBody = (await mineRes.json()) as { data?: { workspaces?: WorkspaceOption[] } };
+      const available = mineBody.data?.workspaces ?? [];
+      if (available.length === 0) {
+        setWorkspaces([]);
+        setError('Signed in, but no active school workspace is available for this account.');
+        return;
+      }
+      if (available.length === 1) {
+        await selectWorkspace(available[0]!);
+        return;
+      }
+      setWorkspaces(available);
     } catch {
       setError('Could not connect to Schoovanta. Check your connection and try again.');
     } finally {
@@ -146,62 +192,67 @@ export default function HomePage() {
             </section>
           ) : null}
 
-          <form className="auth-form" onSubmit={handleSubmit}>
-            <label htmlFor="institution">School workspace</label>
-            <input
-              id="institution"
-              name="institutionSlug"
-              autoComplete="organization"
-              placeholder="e.g. green-valley-school"
-              value={institutionSlug}
-              onChange={(event) => setInstitutionSlug(event.target.value)}
-              minLength={2}
-              maxLength={100}
-              required
-            />
-
-            <label htmlFor="email">Email address</label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              autoComplete="username"
-              placeholder="you@school.com"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              maxLength={254}
-              required
-            />
-
-            <div className="password-label-row">
-              <label htmlFor="password">Password</label>
-              <a className="forgot-password" href="/reset-password">
-                Forgot password?
-              </a>
+          {workspaces && workspaces.length > 1 ? (
+            <div className="auth-form" aria-label="Choose school workspace">
+              <p className="eyebrow">Select a school workspace</p>
+              {workspaces.map((ws) => (
+                <button
+                  key={ws.id}
+                  type="button"
+                  className="sign-in-button"
+                  disabled={isSubmitting}
+                  onClick={() => void selectWorkspace(ws)}
+                >
+                  {ws.name}
+                  {ws.workspaceMode !== 'active' ? ` (${ws.workspaceMode.replace('_', ' ')})` : ''}
+                </button>
+              ))}
             </div>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              maxLength={1024}
-              required
-            />
+          ) : (
+            <form className="auth-form" onSubmit={handleSubmit}>
+              <label htmlFor="email">Email address</label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autoComplete="username"
+                placeholder="you@school.com"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                maxLength={254}
+                required
+              />
 
-            {error ? (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            ) : null}
+              <div className="password-label-row">
+                <label htmlFor="password">Password</label>
+                <a className="forgot-password" href="/reset-password">
+                  Forgot password?
+                </a>
+              </div>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                maxLength={1024}
+                required
+              />
 
-            <button className="sign-in-button" type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'Signing in…' : 'Sign in'}
-              <span aria-hidden="true">↗</span>
-            </button>
-          </form>
+              {error ? (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
+
+              <button className="sign-in-button" type="submit" disabled={isSubmitting}>
+                {isSubmitting ? 'Signing in…' : 'Sign in'}
+                <span aria-hidden="true">↗</span>
+              </button>
+            </form>
+          )}
 
           <p className="auth-help">Need access? Contact your school administrator.</p>
           <p className="auth-security">
