@@ -9,6 +9,7 @@ export interface InstitutionAuthContext {
   name: string;
   slug: string;
   timezone: string;
+  status?: 'onboarding_pending' | 'active' | 'restricted' | 'suspended' | 'archived';
   roles: string[];
   permissions: string[];
 }
@@ -16,6 +17,7 @@ export interface InstitutionAuthContext {
 export interface SessionLookupResult {
   id: string;
   userId: string;
+  activeInstitutionId?: string | null;
   expiresAt: Date;
   revokedAt: Date | null;
   email: string;
@@ -49,7 +51,8 @@ export type InvitationAcceptanceResult =
         | 'authentication_required'
         | 'recipient_mismatch'
         | 'account_inactive'
-        | 'account_setup_required';
+        | 'account_setup_required'
+        | 'owner_seat_conflict';
     };
 
 export interface AuthRepository {
@@ -67,11 +70,22 @@ export interface AuthRepository {
     userId: string,
     institutionSlug: string,
   ): Promise<InstitutionAuthContext | undefined>;
+  findInstitutionContextById?(
+    userId: string,
+    institutionId: string,
+    options?: { allowNonActiveStatuses?: Array<'onboarding_pending' | 'restricted'> },
+  ): Promise<InstitutionAuthContext | undefined>;
+  setSessionActiveInstitution?(
+    sessionId: string,
+    userId: string,
+    institutionId: string,
+    now: Date,
+  ): Promise<InstitutionAuthContext | undefined>;
   findSession(tokenHash: string): Promise<SessionLookupResult | undefined>;
   findSessionById?(sessionId: string): Promise<SessionLookupResult | undefined>;
   createSession(
     userId: string,
-    institutionId: string,
+    institutionId: string | null,
     tokenHash: string,
     expiresAt: Date,
   ): Promise<string | void>;

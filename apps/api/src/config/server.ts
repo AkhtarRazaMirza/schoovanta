@@ -8,6 +8,13 @@ import { createSchoolRouter } from '../modules/school/router.js';
 import { createPeopleRouter } from '../modules/people/router.js';
 import { createFinanceRouter } from '../modules/finance/router.js';
 import { createAttendanceRouter } from '../modules/attendance/router.js';
+import { createFeesRouter } from '../modules/fees/router.js';
+import { createImportsRouter } from '../modules/imports/router.js';
+import {
+  createInstitutionsRouter,
+  createPlatformInstitutionsRouter,
+} from '../modules/institutions/router.js';
+import { createPlatformRouter } from '../modules/platform/router.js';
 import { sendError, sendSuccess } from '../http/responses.js';
 import { createErrorHandler } from '../http/error-handler.js';
 import { logRequestCompleted } from '../http/logger.js';
@@ -87,8 +94,17 @@ export function createServer(
   });
 
   app.use('/api/v1/auth', createAuthRouter());
+  app.use(
+    '/api/v1/platform/institutions',
+    cookieMutationCsrfGuard,
+    createPlatformInstitutionsRouter(),
+  );
+  app.use('/api/v1/platform', cookieMutationCsrfGuard, createPlatformRouter());
+  app.use('/api/v1/institutions', cookieMutationCsrfGuard, createInstitutionsRouter());
   app.use('/api/v1/school', cookieMutationCsrfGuard, createSchoolRouter());
   app.use('/api/v1/people', cookieMutationCsrfGuard, createPeopleRouter());
+  app.use('/api/v1/imports', cookieMutationCsrfGuard, createImportsRouter());
+  app.use('/api/v1/fees', cookieMutationCsrfGuard, createFeesRouter());
   app.use('/api/v1/finance', cookieMutationCsrfGuard, createFinanceRouter());
   app.use('/api/v1/attendance', cookieMutationCsrfGuard, createAttendanceRouter());
 

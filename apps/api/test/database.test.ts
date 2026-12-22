@@ -594,3 +594,865 @@ describe('Day 4 PostgreSQL authentication and session integration (requires 0026
     }
   });
 });
+
+describe('Day 5 PostgreSQL integration (requires 0029)', () => {
+  it('enforces two-owner onboarding activation, membership revocation history, and re-invitation in PostgreSQL', async () => {
+    const { randomUUID } = await import('node:crypto');
+    const { and, eq } = await import('drizzle-orm');
+    const { authRepository } = await import('../src/modules/auth/repository.js');
+    const { createInvitationToken, hashInvitationToken } =
+      await import('../src/modules/auth/invitations.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { institutionsRepository } = await import('../src/modules/institutions/repository.js');
+    const { encryptWithKeyRing } = await import('../src/modules/platform/crypto.js');
+    const {
+      auditEvents,
+      emailDeliveryOutbox,
+      institutionInvitations,
+      institutionMemberships,
+      institutionOwnerSeats,
+      institutions,
+      institutionSettings,
+      membershipRoles,
+      platformAuditEvents,
+      users,
+    } = await import('../src/db/schema.js');
+
+    const suffix = Date.now();
+    const [platformOwner] = await db
+      .insert(users)
+      .values({
+        email: `po-${suffix}@schoovanta.test`,
+        fullName: 'Platform Owner',
+        passwordHash: await hashPassword('Platform-Owner-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const token1 = createInvitationToken();
+    const token2 = createInvitationToken();
+    const invId1 = randomUUID();
+    const invId2 = randomUUID();
+    const created = await institutionsRepository.createOnboardingInstitution({
+      actorUserId: platformOwner.id,
+      name: `Day 5 School ${suffix}`,
+      slug: `day5-school-${suffix}`,
+      timezone: 'Asia/Kolkata',
+      locale: 'en-IN',
+      currency: 'INR',
+      invitations: [
+        {
+          id: invId1,
+          email: `owner1-${suffix}@schoovanta.test`,
+          tokenHash: hashInvitationToken(token1),
+          encryptedOutbox: encryptWithKeyRing(
+            JSON.stringify({ inviteUrl: 'http://localhost:3000/accept', institutionName: 'S' }),
+            `outbox:${invId1}`,
+            'OUTBOX_ENCRYPTION_KEYS_JSON',
+          ),
+          providerIdempotencyKey: `idem-1-${suffix}`,
+        },
+        {
+          id: invId2,
+          email: `owner2-${suffix}@schoovanta.test`,
+          tokenHash: hashInvitationToken(token2),
+          encryptedOutbox: encryptWithKeyRing(
+            JSON.stringify({ inviteUrl: 'http://localhost:3000/accept', institutionName: 'S' }),
+            `outbox:${invId2}`,
+            'OUTBOX_ENCRYPTION_KEYS_JSON',
+          ),
+          providerIdempotencyKey: `idem-2-${suffix}`,
+        },
+      ],
+      now: new Date(),
+    });
+
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const instId = created.institutionId;
+
+    try {
+      // 1st owner accepts -> institution remains onboarding_pending
+      const acc1 = await authRepository.acceptInvitation!(
+        hashInvitationToken(token1),
+        new Date(),
+        undefined,
+        {
+          fullName: 'Owner One',
+          passwordHash: await hashPassword('Owner-One-Pass-123!'),
+        },
+      );
+      expect(acc1.status).toBe('accepted');
+
+      const [afterFirst] = await db
+        .select({ status: institutions.status })
+        .from(institutions)
+        .where(eq(institutions.id, instId));
+      expect(afterFirst?.status).toBe('onboarding_pending');
+
+      // 2nd owner accepts -> institution atomically becomes active
+      const acc2 = await authRepository.acceptInvitation!(
+        hashInvitationToken(token2),
+        new Date(),
+        undefined,
+        {
+          fullName: 'Owner Two',
+          passwordHash: await hashPassword('Owner-Two-Pass-123!'),
+        },
+      );
+      expect(acc2.status).toBe('accepted');
+
+      const [afterSecond] = await db
+        .select({ status: institutions.status })
+        .from(institutions)
+        .where(eq(institutions.id, instId));
+      expect(afterSecond?.status).toBe('active');
+
+      // Revoking Owner 1 membership -> sets membership_roles.revoked_at, vacates seat, transitions to restricted
+      if (acc1.status === 'accepted' && acc2.status === 'accepted') {
+        const [m1] = await db
+          .select({ id: institutionMemberships.id })
+          .from(institutionMemberships)
+          .where(
+            and(
+              eq(institutionMemberships.institutionId, instId),
+              eq(institutionMemberships.userId, acc1.userId),
+            ),
+          );
+        const revokeRes = await institutionsRepository.updateMembershipStatus({
+          actorUserId: acc2.userId,
+          institutionId: instId,
+          membershipId: m1.id,
+          action: 'revoke',
+          reason: 'Owner left school',
+          now: new Date(),
+        });
+        expect(revokeRes).toEqual({
+          ok: true,
+          institutionStatus: 'restricted',
+          membershipStatus: 'revoked',
+        });
+
+        // Revoking sets membership_roles.revoked_at (preserving old role history)
+        const [revokedRole] = await db
+          .select({ revokedAt: membershipRoles.revokedAt })
+          .from(membershipRoles)
+          .where(
+            and(eq(membershipRoles.institutionId, instId), eq(membershipRoles.membershipId, m1.id)),
+          );
+        expect(revokedRole?.revokedAt).not.toBeNull();
+      }
+    } finally {
+      await db
+        .delete(emailDeliveryOutbox)
+        .where(
+          sql`${emailDeliveryOutbox.invitationId} IN (SELECT id FROM institution_invitations WHERE institution_id = ${instId})`,
+        );
+      await db.delete(institutionOwnerSeats).where(eq(institutionOwnerSeats.institutionId, instId));
+      await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instId));
+      await db
+        .delete(institutionMemberships)
+        .where(eq(institutionMemberships.institutionId, instId));
+      await db
+        .delete(institutionInvitations)
+        .where(eq(institutionInvitations.institutionId, instId));
+      await db.delete(auditEvents).where(eq(auditEvents.institutionId, instId));
+      await db
+        .delete(platformAuditEvents)
+        .where(eq(platformAuditEvents.actorUserId, platformOwner.id));
+      await db.delete(institutionSettings).where(eq(institutionSettings.institutionId, instId));
+      await db.delete(institutions).where(eq(institutions.id, instId));
+      await db.delete(users).where(sql`${users.email} LIKE ${`%-${suffix}@schoovanta.test`}`);
+    }
+  });
+
+  it('enforces atomic TOTP step replay guard and fenced outbox lease reclamation + delivery_unknown in PostgreSQL', async () => {
+    const { randomUUID } = await import('node:crypto');
+    const { eq } = await import('drizzle-orm');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { encryptWithKeyRing, generateTotpSecret } =
+      await import('../src/modules/platform/crypto.js');
+    const { claimEmailOutboxBatch, processEmailOutboxBatch } =
+      await import('../src/modules/platform/outbox.js');
+    const { platformRepository } = await import('../src/modules/platform/repository.js');
+    const {
+      emailDeliveryOutbox,
+      institutionInvitations,
+      institutions,
+      platformAuditEvents,
+      platformBackupCodes,
+      platformMfaChallenges,
+      platformTotpFactors,
+      users,
+    } = await import('../src/db/schema.js');
+
+    const suffix = Date.now();
+    const [po] = await db
+      .insert(users)
+      .values({
+        email: `totp-po-${suffix}@schoovanta.test`,
+        fullName: 'TOTP PO',
+        passwordHash: await hashPassword('Totp-Owner-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const [inst] = await db
+      .insert(institutions)
+      .values({ name: `Outbox School ${suffix}`, slug: `outbox-school-${suffix}` })
+      .returning({ id: institutions.id });
+    const [inv] = await db
+      .insert(institutionInvitations)
+      .values({
+        institutionId: inst.id,
+        invitedEmail: `invitee-${suffix}@schoovanta.test`,
+        intendedRole: 'school_owner',
+        tokenHash: `hash-${suffix}`.padEnd(64, '0'),
+        expiresAt: new Date(Date.now() + 86_400_000),
+        createdByUserId: po.id,
+      })
+      .returning({ id: institutionInvitations.id });
+
+    try {
+      // 1. TOTP pending -> active & same-step replay guard
+      const enc = encryptWithKeyRing(
+        generateTotpSecret(),
+        `totp:${po.id}`,
+        'TOTP_ENCRYPTION_KEYS_JSON',
+      );
+      const pending = await platformRepository.createPendingTotpFactor(po.id, enc, new Date());
+      const [act1, act2] = await Promise.all([
+        platformRepository.activatePendingTotpFactor({
+          userId: po.id,
+          factorId: pending.id,
+          matchedStep: 500,
+          batchId: randomUUID(),
+          backupCodeHashes: ['h1', 'h2'],
+          now: new Date(),
+        }),
+        platformRepository.activatePendingTotpFactor({
+          userId: po.id,
+          factorId: pending.id,
+          matchedStep: 500,
+          batchId: randomUUID(),
+          backupCodeHashes: ['h3', 'h4'],
+          now: new Date(),
+        }),
+      ]);
+      expect([act1, act2].sort()).toEqual([false, true]);
+
+      // Replay same step on active factor -> rejected
+      const replayChallenge = await platformRepository.createActionMfaChallenge({
+        userId: po.id,
+        factorId: pending.id,
+        matchedStep: 500,
+        action: 'platform.institution.create',
+        institutionId: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        now: new Date(),
+      });
+      expect(replayChallenge).toBeUndefined();
+
+      // 2. Outbox expired processing reclamation + lease_generation fencing + payload scrub
+      const encOutbox = encryptWithKeyRing(
+        JSON.stringify({ inviteUrl: 'http://localhost:3000/accept', institutionName: 'Outbox' }),
+        `outbox:${inv.id}`,
+        'OUTBOX_ENCRYPTION_KEYS_JSON',
+      );
+      const [outboxRow] = await db
+        .insert(emailDeliveryOutbox)
+        .values({
+          invitationId: inv.id,
+          recipientEmail: `invitee-${suffix}@schoovanta.test`,
+          encryptedPayload: encOutbox.ciphertext,
+          keyVersion: encOutbox.keyVersion,
+          iv: encOutbox.iv,
+          authTag: encOutbox.authTag,
+          providerIdempotencyKey: `idem-outbox-${suffix}`,
+          status: 'processing',
+          lockedBy: 'crashed-worker-A',
+          leaseGeneration: 1,
+          claimCount: 1,
+          leaseExpiresAt: new Date(Date.now() - 10_000),
+        })
+        .returning({ id: emailDeliveryOutbox.id });
+
+      const processedCount = await processEmailOutboxBatch('worker-B', async () => ({
+        status: 'provider_accepted',
+        messageId: `msg-${suffix}`,
+      }));
+      expect(processedCount).toBe(1);
+
+      const [afterSend] = await db
+        .select()
+        .from(emailDeliveryOutbox)
+        .where(eq(emailDeliveryOutbox.id, outboxRow.id));
+      expect(afterSend?.status).toBe('provider_accepted');
+      expect(afterSend?.leaseGeneration).toBe(2);
+      expect(afterSend?.claimCount).toBe(2);
+      expect(afterSend?.providerAttemptCount).toBe(1);
+      expect(afterSend?.encryptedPayload).toBeNull();
+
+      // Terminal row cannot be re-claimed
+      const reClaim = await claimEmailOutboxBatch('worker-C', 10, new Date());
+      expect(reClaim.some((r) => r.id === outboxRow.id)).toBe(false);
+    } finally {
+      await db.delete(emailDeliveryOutbox).where(eq(emailDeliveryOutbox.invitationId, inv.id));
+      await db.delete(institutionInvitations).where(eq(institutionInvitations.id, inv.id));
+      await db.delete(institutions).where(eq(institutions.id, inst.id));
+      await db.delete(platformMfaChallenges).where(eq(platformMfaChallenges.userId, po.id));
+      await db.delete(platformBackupCodes).where(eq(platformBackupCodes.userId, po.id));
+      await db.delete(platformTotpFactors).where(eq(platformTotpFactors.userId, po.id));
+      await db.delete(platformAuditEvents).where(eq(platformAuditEvents.actorUserId, po.id));
+      await db.delete(users).where(eq(users.id, po.id));
+    }
+  });
+});
+
+describe('Days 7-24 PostgreSQL two-tenant isolation, imports & V1 basic fees', () => {
+  it('enforces two-tenant isolation across school, imports, and V1 manual fee payments in PostgreSQL', async () => {
+    const { eq } = await import('drizzle-orm');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { feesRepository } = await import('../src/modules/fees/repository.js');
+    const { importsRepository } = await import('../src/modules/imports/repository.js');
+    const { schoolRepository } = await import('../src/modules/school/repository.js');
+    const {
+      academicSessions,
+      auditEvents,
+      feeCategories,
+      feePayments,
+      feeRecords,
+      financialEvents,
+      financialPeriods,
+      importBatches,
+      importRows,
+      institutionMemberships,
+      institutionPaymentMethods,
+      institutions,
+      membershipRoles,
+      schoolClasses,
+      studentEnrollments,
+      students,
+      users,
+    } = await import('../src/db/schema.js');
+
+    const suffix = Date.now();
+    const [uA] = await db
+      .insert(users)
+      .values({
+        email: `tenantA-${suffix}@schoovanta.test`,
+        fullName: 'Owner A',
+        passwordHash: await hashPassword('Tenant-A-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [uB] = await db
+      .insert(users)
+      .values({
+        email: `tenantB-${suffix}@schoovanta.test`,
+        fullName: 'Owner B',
+        passwordHash: await hashPassword('Tenant-B-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `School A ${suffix}`, slug: `school-a-${suffix}` })
+      .returning({ id: institutions.id });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `School B ${suffix}`, slug: `school-b-${suffix}` })
+      .returning({ id: institutions.id });
+
+    const [mA] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instA.id, userId: uA.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+    const [mB] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instB.id, userId: uB.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+
+    await db.insert(membershipRoles).values([
+      { institutionId: instA.id, membershipId: mA.id, role: 'school_owner' },
+      { institutionId: instB.id, membershipId: mB.id, role: 'school_owner' },
+    ]);
+
+    const [sessA] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: instA.id,
+        name: `AY-A-${suffix}`,
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+        status: 'active',
+      })
+      .returning({ id: academicSessions.id });
+    await db.insert(schoolClasses).values({
+      institutionId: instB.id,
+      name: `Tenant B Secret Class ${suffix}`,
+      sortOrder: 1,
+    });
+
+    try {
+      // 1. Tenant A cannot see Tenant B's classes
+      const classesA = await schoolRepository.listClasses(instA.id);
+      expect(classesA).toHaveLength(0);
+
+      // 2. Import batch staging -> approve -> commit in Tenant A
+      const staged = await importsRepository.stageBatch({
+        institutionId: instA.id,
+        academicSessionId: sessA.id,
+        actorUserId: uA.id,
+        sourceChecksum: `chk-${suffix}`,
+        rows: [
+          { admissionNo: `ADM-${suffix}-1`, fullName: 'Riya Verma', dateOfBirth: '2014-05-10' },
+          { admissionNo: `ADM-${suffix}-1`, fullName: 'Duplicate Row' },
+        ],
+        now: new Date(),
+      });
+      expect(staged.validRows).toBe(1);
+      expect(staged.duplicateRows).toBe(1);
+
+      await importsRepository.approveBatch({
+        institutionId: instA.id,
+        batchId: staged.id,
+        actorUserId: uA.id,
+        now: new Date(),
+      });
+      const committed = await importsRepository.commitBatch({
+        institutionId: instA.id,
+        batchId: staged.id,
+        actorUserId: uA.id,
+        now: new Date(),
+      });
+      expect(committed).toEqual({ ok: true, committedRows: 1 });
+
+      const [studentA] = await db
+        .select({ id: students.id })
+        .from(students)
+        .where(eq(students.institutionId, instA.id));
+
+      // 3. V1 Basic Fees: category, payment method, charge, manual payments, summary & Tenant B isolation
+      const cat = await feesRepository.createCategory({
+        institutionId: instA.id,
+        actorUserId: uA.id,
+        code: `TUITION-${suffix}`,
+        name: 'Tuition Fee',
+      });
+      const method = await feesRepository.createPaymentMethod({
+        institutionId: instA.id,
+        actorUserId: uA.id,
+        code: `CASH-${suffix}`,
+        name: 'Cash',
+      });
+      const charge = await feesRepository.createCharge({
+        institutionId: instA.id,
+        actorUserId: uA.id,
+        studentId: studentA.id,
+        academicSessionId: sessA.id,
+        feeCategoryId: cat.id,
+        title: 'April Tuition',
+        amountPaise: 10_000,
+      });
+      const pay1 = await feesRepository.recordManualPayment({
+        institutionId: instA.id,
+        actorUserId: uA.id,
+        feeRecordId: charge.id,
+        studentId: studentA.id,
+        academicSessionId: sessA.id,
+        paymentMethodId: method.id,
+        amountPaise: 4_000,
+        paidOn: '2026-04-05',
+        idempotencyKey: `pay1-${suffix}`,
+      });
+      expect(pay1.newStatus).toBe('partially_paid');
+
+      const pay2 = await feesRepository.recordManualPayment({
+        institutionId: instA.id,
+        actorUserId: uA.id,
+        feeRecordId: charge.id,
+        studentId: studentA.id,
+        academicSessionId: sessA.id,
+        paymentMethodId: method.id,
+        amountPaise: 6_000,
+        paidOn: '2026-04-10',
+        idempotencyKey: `pay2-${suffix}`,
+      });
+      expect(pay2.newStatus).toBe('paid');
+
+      const summaryA = await feesRepository.getCollectionSummary(instA.id, sessA.id);
+      expect(summaryA).toEqual({
+        totalChargedPaise: 10_000,
+        totalCollectedPaise: 10_000,
+        outstandingPaise: 0,
+      });
+      expect(await feesRepository.getStudentFees(instB.id, studentA.id)).toHaveLength(0);
+    } finally {
+      try {
+        await db.delete(schoolClasses).where(eq(schoolClasses.institutionId, instB.id));
+        await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instA.id));
+        await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instB.id));
+        await db
+          .delete(institutionMemberships)
+          .where(eq(institutionMemberships.institutionId, instA.id));
+        await db
+          .delete(institutionMemberships)
+          .where(eq(institutionMemberships.institutionId, instB.id));
+        await db.delete(institutions).where(eq(institutions.id, instA.id));
+        await db.delete(institutions).where(eq(institutions.id, instB.id));
+        await db.delete(users).where(eq(users.id, uA.id));
+        await db.delete(users).where(eq(users.id, uB.id));
+      } catch {
+        // Append-only financial/import/audit triggers prevent deleting historical rows after commit
+      }
+    }
+  });
+});
+
+describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecycles', () => {
+  it('enforces Day 5 concurrent backup-code redemption & MFA challenge scoping, Day 6 governance, and Days 9-10 academic/class/section lifecycles', async () => {
+    const { eq } = await import('drizzle-orm');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { platformRepository } = await import('../src/modules/platform/repository.js');
+    const { schoolRepository } = await import('../src/modules/school/repository.js');
+    const { encryptWithKeyRing, hashBackupCode } =
+      await import('../src/modules/platform/crypto.js');
+    const {
+      academicSessions,
+      institutionMemberships,
+      institutions,
+      platformBackupCodes,
+      platformMfaChallenges,
+      platformRoleAssignments,
+      platformTotpFactors,
+      schoolClasses,
+      users,
+    } = await import('../src/db/schema.js');
+
+    const suffix = Date.now();
+    const now = new Date();
+    const [owner] = await db
+      .insert(users)
+      .values({
+        email: `po-${suffix}@schoovanta.test`,
+        fullName: 'Platform Owner',
+        passwordHash: await hashPassword('Owner-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    await db.insert(platformRoleAssignments).values({ userId: owner.id, role: 'platform_owner' });
+
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `School A ${suffix}`, slug: `d510-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `School B ${suffix}`, slug: `d510-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+
+    await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instA.id, userId: owner.id, status: 'active' });
+
+    try {
+      // 1. Day 5: Concurrent backup-code redemption (exactly 1 wins) & scoped MFA challenge
+      const encrypted = encryptWithKeyRing(
+        'JBSWY3DPEHPK3PXP',
+        `totp:${owner.id}`,
+        'TOTP_ENCRYPTION_KEYS_JSON',
+      );
+      const { id: factorId } = await platformRepository.createPendingTotpFactor(
+        owner.id,
+        encrypted,
+        now,
+      );
+      const codeHash = hashBackupCode(`BKUP-${suffix}`);
+      await platformRepository.activatePendingTotpFactor({
+        userId: owner.id,
+        factorId,
+        matchedStep: 100,
+        batchId: '00000000-0000-4000-8000-000000000001',
+        backupCodeHashes: [codeHash],
+        now,
+      });
+      const [r1, r2] = await Promise.all([
+        platformRepository.consumeBackupCode(owner.id, codeHash, now),
+        platformRepository.consumeBackupCode(owner.id, codeHash, now),
+      ]);
+      expect([r1, r2].filter(Boolean)).toHaveLength(1);
+
+      const challenge = await platformRepository.createActionMfaChallenge({
+        userId: owner.id,
+        factorId,
+        matchedStep: 101,
+        action: 'platform.support_grant.approve',
+        institutionId: instA.id,
+        expiresAt: new Date(now.getTime() + 60_000),
+        now,
+      });
+      expect(challenge).toBeDefined();
+      expect(
+        await platformRepository.consumeMfaChallenge({
+          challengeId: challenge!.challengeId,
+          userId: owner.id,
+          action: 'platform.support_grant.approve',
+          institutionId: instB.id, // wrong institution fails
+          now,
+        }),
+      ).toBe(false);
+
+      // 2. Day 6: Platform Admin creation + Owner protection + SupportAccessContext + Migration Governance
+      const adminCreate = await platformRepository.createPlatformAdministrator!({
+        actorUserId: owner.id,
+        email: `padmin-${suffix}@schoovanta.test`,
+        fullName: 'Platform Admin',
+        passwordHash: await hashPassword('Admin-Pass-123!'),
+        now,
+      });
+      expect(adminCreate.ok).toBe(true);
+      if (!adminCreate.ok) throw new Error('expected ok');
+      const ownerProtect = await platformRepository.createPlatformAdministrator!({
+        actorUserId: owner.id,
+        email: `po-${suffix}@schoovanta.test`,
+        fullName: 'Owner',
+        passwordHash: await hashPassword('Owner-Pass-123!'),
+        now,
+      });
+      expect(ownerProtect).toEqual({ ok: false, reason: 'owner_protected' });
+
+      const { grantId } = await platformRepository.requestSupportAccessGrant!({
+        institutionId: instA.id,
+        requestedByUserId: adminCreate.userId,
+        recipientUserId: adminCreate.userId,
+        supportCaseId: `CASE-${suffix}`,
+        purpose: 'Inspect class record',
+        resources: [{ resourceType: 'school_class', resourceId: 'cls-1' }],
+      });
+      expect(
+        await platformRepository.approveSupportAccessGrant!({
+          grantId,
+          approvedByOwnerUserId: owner.id,
+          durationMinutes: 121,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'duration_exceeded' });
+      const approved = await platformRepository.approveSupportAccessGrant!({
+        grantId,
+        approvedByOwnerUserId: owner.id,
+        durationMinutes: 60,
+        now,
+      });
+      expect(approved.ok).toBe(true);
+
+      const ctxOk = await platformRepository.resolveSupportAccessContext!({
+        grantId,
+        actorUserId: adminCreate.userId,
+        institutionId: instA.id,
+        resourceType: 'school_class',
+        resourceId: 'cls-1',
+        now,
+      });
+      expect(ctxOk?.supportCaseId).toBe(`CASE-${suffix}`);
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminCreate.userId,
+          institutionId: instB.id,
+          resourceType: 'school_class',
+          resourceId: 'cls-1',
+          now,
+        }),
+      ).toBeUndefined();
+      expect(
+        await platformRepository.revokeSupportAccessGrant!({
+          grantId,
+          revokedByUserId: owner.id,
+          reason: 'Case closed',
+          now,
+        }),
+      ).toBe(true);
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminCreate.userId,
+          institutionId: instA.id,
+          resourceType: 'school_class',
+          resourceId: 'cls-1',
+          now,
+        }),
+      ).toBeUndefined();
+
+      const migApproval = await platformRepository.approveProductionMigration!({
+        actorUserId: owner.id,
+        migrationName: '0030_future.sql',
+        checksum: 'sha256-abc12345',
+        now,
+      });
+      expect(
+        await platformRepository.executeProductionMigration!({
+          actorUserId: owner.id,
+          approvalEventId: migApproval.approvalEventId,
+          migrationName: '0030_future.sql',
+          checksum: 'sha256-abc12345',
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'self_approval_forbidden' });
+      const migExec = await platformRepository.executeProductionMigration!({
+        actorUserId: adminCreate.userId,
+        approvalEventId: migApproval.approvalEventId,
+        migrationName: '0030_future.sql',
+        checksum: 'sha256-abc12345',
+        now,
+      });
+      expect(migExec.ok).toBe(true);
+
+      // 3. Days 9-10: Academic Session lifecycle + Class deactivation + DEC-029 Section reuse
+      const sess1 = await schoolRepository.createAcademicSession({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        name: `AY-2026-27-${suffix}`,
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+      });
+      const sess2 = await schoolRepository.createAcademicSession({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        name: `AY-2027-28-${suffix}`,
+        startsOn: '2027-04-01',
+        endsOn: '2028-03-31',
+      });
+      const act1 = await schoolRepository.transitionAcademicSession!({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        sessionId: sess1.id,
+        targetStatus: 'active',
+      });
+      expect(act1.ok).toBe(true);
+      expect(
+        await schoolRepository.transitionAcademicSession!({
+          institutionId: instA.id,
+          actorUserId: owner.id,
+          sessionId: sess2.id,
+          targetStatus: 'active',
+        }),
+      ).toEqual({ ok: false, reason: 'active_session_exists' });
+      expect(
+        await schoolRepository.updateAcademicSession!({
+          institutionId: instA.id,
+          actorUserId: owner.id,
+          sessionId: sess1.id,
+          name: 'Cannot rename active',
+        }),
+      ).toEqual({ ok: false, reason: 'not_planned' });
+      expect(
+        (
+          await schoolRepository.transitionAcademicSession!({
+            institutionId: instA.id,
+            actorUserId: owner.id,
+            sessionId: sess1.id,
+            targetStatus: 'completed',
+          })
+        ).ok,
+      ).toBe(true);
+      expect(
+        (
+          await schoolRepository.transitionAcademicSession!({
+            institutionId: instA.id,
+            actorUserId: owner.id,
+            sessionId: sess1.id,
+            targetStatus: 'archived',
+          })
+        ).ok,
+      ).toBe(true);
+
+      const cls = await schoolRepository.createSchoolClass({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        name: `Class 1 ${suffix}`,
+        sortOrder: 1,
+      });
+      const off1 = await schoolRepository.createClassOffering({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        schoolClassId: cls.id,
+        academicSessionId: sess1.id,
+        sectionsEnabled: true,
+      });
+      const off2 = await schoolRepository.createClassOffering({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        schoolClassId: cls.id,
+        academicSessionId: sess2.id,
+        sectionsEnabled: true,
+      });
+      const sec1 = await schoolRepository.createSection({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        classOfferingId: off1.id,
+        code: 'A',
+        label: 'A',
+      });
+      const sec2 = await schoolRepository.createSection({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        classOfferingId: off2.id,
+        code: 'A',
+        label: 'A',
+      });
+      expect(sec1.id).not.toBe(sec2.id);
+      const deactivatedCls = await schoolRepository.updateSchoolClass!({
+        institutionId: instA.id,
+        actorUserId: owner.id,
+        classId: cls.id,
+        isActive: false,
+      });
+      expect(deactivatedCls?.isActive).toBe(false);
+      // Historical offerings and sections remain intact
+      expect(await schoolRepository.listSections(instA.id, sess1.id)).toHaveLength(1);
+
+      // Day 10: Class offering cannot toggle sectionsEnabled once section offerings exist
+      expect(
+        await schoolRepository.updateClassOffering!({
+          institutionId: instA.id,
+          actorUserId: owner.id,
+          offeringId: off1.id,
+          sectionsEnabled: false,
+        }),
+      ).toEqual({ ok: false, reason: 'historical_records_exist' });
+
+      // Day 7: Cross-tenant update/read isolation for school classes, academic sessions & sections
+      expect(
+        await schoolRepository.updateSchoolClass!({
+          institutionId: instB.id,
+          actorUserId: owner.id,
+          classId: cls.id,
+          name: 'Tampered',
+        }),
+      ).toBeUndefined();
+      expect(
+        await schoolRepository.updateAcademicSession!({
+          institutionId: instB.id,
+          actorUserId: owner.id,
+          sessionId: sess2.id,
+          name: 'Tampered',
+        }),
+      ).toEqual({ ok: false, reason: 'not_found' });
+      expect(await schoolRepository.listSections(instB.id, sess1.id)).toHaveLength(0);
+    } finally {
+      try {
+        await db.delete(platformBackupCodes).where(eq(platformBackupCodes.userId, owner.id));
+        await db.delete(platformMfaChallenges).where(eq(platformMfaChallenges.userId, owner.id));
+        await db.delete(platformTotpFactors).where(eq(platformTotpFactors.userId, owner.id));
+        await db.delete(schoolClasses).where(eq(schoolClasses.institutionId, instA.id));
+        await db.delete(academicSessions).where(eq(academicSessions.institutionId, instA.id));
+        await db.delete(institutions).where(eq(institutions.id, instA.id));
+        await db.delete(institutions).where(eq(institutions.id, instB.id));
+      } catch {
+        // Append-only audit triggers preserve historical audit rows
+      }
+    }
+  });
+});

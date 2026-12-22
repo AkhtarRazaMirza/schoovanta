@@ -6,7 +6,12 @@ import { env } from '../../config/env.js';
 import type { AuthRepository, AuthUser, InstitutionAuthContext } from './types.js';
 
 export type AuthenticatedRequest = Request & {
-  auth?: { user: AuthUser; sessionId: string; institution?: InstitutionAuthContext };
+  auth?: {
+    user: AuthUser;
+    sessionId: string;
+    activeInstitutionId?: string | null;
+    institution?: InstitutionAuthContext;
+  };
 };
 
 export const ACCESS_COOKIE_NAME = 'schoovanta_access';
@@ -103,6 +108,7 @@ export function createRequireSession(repository: AuthRepository = authRepository
             fullName: activeSession.fullName,
           },
           sessionId: activeSession.id,
+          activeInstitutionId: activeSession.activeInstitutionId ?? null,
         };
         next();
         return;
@@ -118,25 +124,39 @@ export function createRequireSession(repository: AuthRepository = authRepository
   };
 }
 
-export function createRequireInstitution(repository: AuthRepository = authRepository) {
+export function createRequireInstitution(
+  repository: AuthRepository = authRepository,
+  options: { allowNonActiveStatuses?: Array<'onboarding_pending' | 'restricted'> } = {},
+) {
   return async (request: Request, response: Response, next: NextFunction) => {
     try {
       const auth = (request as AuthenticatedRequest).auth;
-      const institutionSlug = request.header('x-institution-slug');
       if (!auth) {
         sendError(response, 401, 'UNAUTHENTICATED', 'Sign in to continue.');
         return;
       }
-      if (!institutionSlug) {
-        sendError(
-          response,
-          400,
-          'INSTITUTION_CONTEXT_REQUIRED',
-          'Select a school workspace to continue.',
+
+      let institution: InstitutionAuthContext | undefined;
+      if (auth.activeInstitutionId && repository.findInstitutionContextById) {
+        institution = await repository.findInstitutionContextById(
+          auth.user.id,
+          auth.activeInstitutionId,
+          { allowNonActiveStatuses: options.allowNonActiveStatuses },
         );
-        return;
+      } else {
+        const institutionSlug = request.header('x-institution-slug');
+        if (!institutionSlug) {
+          sendError(
+            response,
+            400,
+            'INSTITUTION_CONTEXT_REQUIRED',
+            'Select a school workspace to continue.',
+          );
+          return;
+        }
+        institution = await repository.findInstitutionContext(auth.user.id, institutionSlug);
       }
-      const institution = await repository.findInstitutionContext(auth.user.id, institutionSlug);
+
       if (!institution) {
         sendError(
           response,
@@ -146,6 +166,29 @@ export function createRequireInstitution(repository: AuthRepository = authReposi
         );
         return;
       }
+
+      if (
+        institution.status &&
+        institution.status !== 'active' &&
+        !(options.allowNonActiveStatuses ?? []).includes(
+          institution.status as 'onboarding_pending' | 'restricted',
+        )
+      ) {
+        const statusCodes: Record<string, string> = {
+          onboarding_pending: 'INSTITUTION_ONBOARDING_PENDING',
+          restricted: 'INSTITUTION_RESTRICTED',
+          suspended: 'INSTITUTION_SUSPENDED',
+          archived: 'INSTITUTION_ARCHIVED',
+        };
+        sendError(
+          response,
+          403,
+          statusCodes[institution.status] ?? 'INSTITUTION_ACCESS_DENIED',
+          'Ordinary school operations are unavailable in the institution current state.',
+        );
+        return;
+      }
+
       auth.institution = institution;
       next();
     } catch (error) {

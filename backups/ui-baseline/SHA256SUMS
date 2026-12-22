@@ -6,8 +6,8 @@ c257c3790a16399058ef72c53fb63a503bc60b63652dc615e385a4a0de8375e4  apps/web/src/a
 351ffed25498f8f1e7ed3a858b0c7560e225bd5cf6e77d42f11755fa1f9b693c  apps/web/src/app/dashboard/academics/academics.module.css
 199852263871b4ee29275b175a5c5ee3457775ef9a0bc3024729b80921fa6248  apps/web/src/app/dashboard/academics/page.tsx
 55c66a1b1b7f88c09f4542d60e8e1a6f76ca8a863eec23d1263a0f6fb9fa42ba  apps/web/src/app/dashboard/attendance/page.tsx
-af9dcc31de6bd4a036a066136ae5f02e5c8a2413e3dee57ff0a7f3be34611543  apps/web/src/app/dashboard/fees/page.tsx
-335f479c4822a5b456495827a7f22115886d5e1d9c7b451f243b73d90852ad1e  apps/web/src/app/dashboard/page.tsx
+65550fa0b24573a87ee12d57029e56e838c2c72ba61ec613506eb667b3644b78  apps/web/src/app/dashboard/fees/page.tsx
+a85256921d81c7588d5fed7b542e47b6e174047baa665fb733a0910b9de6ac75  apps/web/src/app/dashboard/page.tsx
 c5f2b48717cd3c953e09762f4921c18b14833b6090f1332253ba370927329e45  apps/web/src/app/dashboard/principal-dashboard.module.css
 a2835afbe1641081dbcc8c00b07db3b40a5ada39acc03bf2c40df8d3a93bf8fc  apps/web/src/app/dashboard/principal-dashboard.tsx
 c0537508d034d82b0755923611137293734719bc366e7d5129dfd4ea720e882d  apps/web/src/app/dashboard/staff/page.tsx
@@ -16,7 +16,7 @@ c0537508d034d82b0755923611137293734719bc366e7d5129dfd4ea720e882d  apps/web/src/a
 d5887a4b4fab4b1c550c4470ca83ad19d47f95a1ff36bc1fa844b1951cc8747f  apps/web/src/app/globals.css
 0597f057aecad2ec9a9fc28944d483dda2bc195802cfb93ded0e9a517f191a66  apps/web/src/app/layout.tsx
 cf88acbb97b91c0ffb5e423575b8687cc1cdefbf1789d4c1c97a342c093266e4  apps/web/src/app/lib/api-client.ts
-cb3ddb6c5770d556c73ff17032a3bbb336d413ddeb40e794fe3e9232a5f6b0e7  apps/web/src/app/login/page.tsx
+612a3ddf5b2cb034388a9ee9d76eb72bde8420eedd84794b6a2bea5468c3dbe5  apps/web/src/app/login/page.tsx
 dfd4b1728fd58563facb8e6bb17bb06550e92ffda0269461d7883dc8c7ae7ab3  apps/web/src/app/page.tsx
 67800a2abbbfe9e4f523b9a9d9fb6df1d8a53c98e3a9a297f3a2f594520692f1  apps/web/src/app/platform-dark-theme.css
 4a01682cd9406a58821481551c42df11f871ae99fa5559c39ffdb92007a3c1ea  apps/web/src/app/platform-light-theme.css
