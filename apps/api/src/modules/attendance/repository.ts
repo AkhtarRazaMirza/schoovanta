@@ -778,6 +778,52 @@ export const attendanceRepository: AttendanceRepository = {
     });
   },
 
+  async cancelSession(input) {
+    return db.transaction(async (transaction) => {
+      const [session] = await transaction
+        .select({ id: attendanceSessions.id, status: attendanceSessions.status })
+        .from(attendanceSessions)
+        .where(
+          and(
+            eq(attendanceSessions.institutionId, input.institutionId),
+            eq(attendanceSessions.id, input.sessionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!session) {
+        throw Object.assign(new Error('Session not found'), {
+          code: 'ATTENDANCE_SESSION_NOT_FOUND',
+        });
+      }
+      if (session.status !== 'draft' && session.status !== 'reopened') {
+        throw Object.assign(new Error('Only draft or reopened sessions can be cancelled'), {
+          code: 'ATTENDANCE_SESSION_NOT_CANCELLABLE',
+        });
+      }
+      const [updated] = await transaction
+        .update(attendanceSessions)
+        .set({
+          status: 'cancelled',
+          reopenReason: input.reason,
+        })
+        .where(eq(attendanceSessions.id, session.id))
+        .returning({
+          id: attendanceSessions.id,
+          status: attendanceSessions.status,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'attendance.session.cancelled',
+        resourceType: 'attendance_session',
+        resourceId: session.id,
+        metadata: { reason: input.reason },
+      });
+      return updated;
+    });
+  },
+
   async correctRecord(input) {
     return db.transaction(async (transaction) => {
       const [record] = await transaction
@@ -895,5 +941,30 @@ export const attendanceRepository: AttendanceRepository = {
       });
       return created;
     });
+  },
+
+  async getMonthlyReport({ institutionId, academicSessionId, monthPrefix }) {
+    const rows = await db
+      .select({
+        status: attendanceRecords.status,
+        count: sql<number>`COUNT(*)::int`,
+      })
+      .from(attendanceRecords)
+      .innerJoin(
+        attendanceSessions,
+        and(
+          eq(attendanceSessions.institutionId, attendanceRecords.institutionId),
+          eq(attendanceSessions.id, attendanceRecords.attendanceSessionId),
+        ),
+      )
+      .where(
+        and(
+          eq(attendanceRecords.institutionId, institutionId),
+          eq(attendanceRecords.academicSessionId, academicSessionId),
+          sql`${attendanceSessions.attendanceDate}::text LIKE ${`${monthPrefix}%`}`,
+        ),
+      )
+      .groupBy(attendanceRecords.status);
+    return rows;
   },
 };

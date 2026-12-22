@@ -479,6 +479,55 @@ export function createAttendanceRouter(
   );
 
   router.post(
+    '/sessions/:sessionId/cancel',
+    ...requireSchool,
+    requireAnyPermission(['attendance.reopen']),
+    async (request, response, next) => {
+      const sessionId = z.string().uuid().safeParse(request.params.sessionId);
+      const parsed = reopenSchema.safeParse(request.body);
+      if (!sessionId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid session ID and a holiday or cancellation reason.',
+        );
+        return;
+      }
+      if (!repository.cancelSession) {
+        sendError(response, 501, 'NOT_IMPLEMENTED', 'Session cancellation is not configured.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const cancelled = await repository.cancelSession({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          sessionId: sessionId.data,
+          reason: parsed.data.reason,
+        });
+        sendSuccess(response, cancelled);
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code === 'ATTENDANCE_SESSION_NOT_FOUND') {
+          sendError(response, 404, code, 'Attendance session not found.');
+          return;
+        }
+        if (code === 'ATTENDANCE_SESSION_NOT_CANCELLABLE') {
+          sendError(
+            response,
+            409,
+            code,
+            'Only draft or reopened attendance sessions can be cancelled.',
+          );
+          return;
+        }
+        next(error);
+      }
+    },
+  );
+
+  router.post(
     '/records/:recordId/corrections',
     ...requireSchool,
     requireAnyPermission(['attendance.correct.school', 'attendance.correct.assigned_class']),
@@ -544,6 +593,47 @@ export function createAttendanceRouter(
           );
           return;
         }
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/reports/monthly',
+    ...requireSchool,
+    requireAnyPermission([
+      'attendance.read',
+      'attendance.read.limited',
+      'attendance.read.assigned_class',
+    ]),
+    async (request, response, next) => {
+      const academicSessionId = z.string().uuid().safeParse(request.query.academicSessionId);
+      const month = z
+        .string()
+        .regex(/^\d{4}-\d{2}$/)
+        .safeParse(request.query.month);
+      if (!academicSessionId.success || !month.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide academicSessionId and month (YYYY-MM).',
+        );
+        return;
+      }
+      if (!repository.getMonthlyReport) {
+        sendError(response, 503, 'REPORT_UNAVAILABLE', 'Monthly attendance report unavailable.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const summary = await repository.getMonthlyReport({
+          institutionId: auth.institution!.id,
+          academicSessionId: academicSessionId.data,
+          monthPrefix: month.data,
+        });
+        sendSuccess(response, { month: month.data, summary });
+      } catch (error) {
         next(error);
       }
     },

@@ -95,11 +95,76 @@ export interface SectionListItem {
   sectionCode: string;
 }
 
+export interface UpdateInstitutionSettingsInput {
+  institutionId: string;
+  actorUserId: string;
+  name?: string;
+  timezone?: string;
+  locale?: string;
+  currency?: string;
+  attendancePolicy?: Record<string, unknown>;
+  calendarPolicy?: Record<string, unknown>;
+}
+
 export interface SchoolRepository {
   getInstitutionWorkspace(institutionId: string): Promise<InstitutionWorkspaceResult | undefined>;
+  updateInstitutionSettings?(
+    input: UpdateInstitutionSettingsInput,
+  ): Promise<InstitutionWorkspaceResult | undefined>;
   createAcademicSession(input: CreateAcademicSessionInput): Promise<AcademicSessionRecord>;
   listAcademicSessions(institutionId: string): Promise<AcademicSessionListItem[]>;
+  updateAcademicSession?(input: {
+    institutionId: string;
+    actorUserId: string;
+    sessionId: string;
+    name?: string;
+    startsOn?: string;
+    endsOn?: string;
+  }): Promise<
+    | { ok: true; session: AcademicSessionRecord }
+    | { ok: false; reason: 'not_found' | 'not_planned' }
+  >;
+  transitionAcademicSession?(input: {
+    institutionId: string;
+    actorUserId: string;
+    sessionId: string;
+    targetStatus: 'active' | 'completed' | 'archived';
+  }): Promise<
+    | { ok: true; session: AcademicSessionRecord }
+    | { ok: false; reason: 'not_found' | 'invalid_transition' | 'active_session_exists' }
+  >;
   createSchoolClass(input: CreateSchoolClassInput): Promise<SchoolClassRecord>;
+  updateSchoolClass?(input: {
+    institutionId: string;
+    actorUserId: string;
+    classId: string;
+    name?: string;
+    sortOrder?: number;
+    isActive?: boolean;
+  }): Promise<SchoolClassRecord | undefined>;
+  archiveSchoolClass?(input: {
+    institutionId: string;
+    actorUserId: string;
+    classId: string;
+  }): Promise<SchoolClassRecord | undefined>;
+  updateClassOffering?(input: {
+    institutionId: string;
+    actorUserId: string;
+    offeringId: string;
+    sectionsEnabled: boolean;
+  }): Promise<
+    | { ok: true; offering: ClassOfferingRecord }
+    | { ok: false; reason: 'not_found' | 'historical_records_exist' }
+  >;
+  updateSectionOffering?(input: {
+    institutionId: string;
+    actorUserId: string;
+    sectionOfferingId: string;
+    label: string;
+  }): Promise<
+    | { ok: true; offering: SectionOfferingCreatedRecord }
+    | { ok: false; reason: 'not_found' | 'historical_records_exist' }
+  >;
   createClassOffering(input: CreateClassOfferingInput): Promise<ClassOfferingRecord>;
   createSection(input: CreateSectionInput): Promise<SectionOfferingCreatedRecord>;
   listClasses(institutionId: string, academicSessionId?: string): Promise<SchoolClassListItem[]>;

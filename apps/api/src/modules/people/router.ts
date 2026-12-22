@@ -754,5 +754,67 @@ export function createPeopleRouter(
     },
   );
 
+  router.post(
+    '/invitations',
+    ...requireSchool,
+    requirePermission('membership.invite'),
+    async (request, response, next) => {
+      const schema = z
+        .object({
+          invitedEmail: z.string().trim().email().max(254),
+          intendedRole: z.enum(['principal', 'school_administrator', 'accountant', 'teacher']),
+        })
+        .strict();
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid invitedEmail and non-owner staff role.',
+        );
+        return;
+      }
+      if (!repository.inviteStaffMember) {
+        sendError(response, 503, 'INVITATION_UNAVAILABLE', 'Staff invitation is unavailable.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const { randomUUID } = await import('node:crypto');
+        const { env } = await import('../../config/env.js');
+        const { createInvitationToken, hashInvitationToken } =
+          await import('../auth/invitations.js');
+        const { encryptWithKeyRing } = await import('../platform/crypto.js');
+        const invitationId = randomUUID();
+        const rawToken = createInvitationToken();
+        const inviteUrl = new URL('/accept-invitation', env.CLIENT_URL);
+        inviteUrl.searchParams.set('token', rawToken);
+        const encryptedOutbox = encryptWithKeyRing(
+          JSON.stringify({
+            inviteUrl: inviteUrl.toString(),
+            institutionName: auth.institution!.name,
+          }),
+          `outbox:${invitationId}`,
+          'OUTBOX_ENCRYPTION_KEYS_JSON',
+        );
+        const created = await repository.inviteStaffMember({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          invitedEmail: parsed.data.invitedEmail,
+          intendedRole: parsed.data.intendedRole,
+          invitationId,
+          tokenHash: hashInvitationToken(rawToken),
+          encryptedOutbox,
+          providerIdempotencyKey: `schoovanta-staff-invite-${invitationId}`,
+          now: new Date(),
+        });
+        sendSuccess(response, created, 201);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   return router;
 }

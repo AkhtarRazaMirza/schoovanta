@@ -4,8 +4,10 @@ import {
   academicSessions,
   auditEvents,
   classOfferings,
+  emailDeliveryOutbox,
   guardianContacts,
   guardianRelationships,
+  institutionInvitations,
   institutionMemberships,
   schoolClasses,
   sectionOfferings,
@@ -1062,6 +1064,64 @@ export const peopleRepository: PeopleRepository = {
         },
       });
       return updated;
+    });
+  },
+
+  async inviteStaffMember(input) {
+    return db.transaction(async (tx) => {
+      const normalizedEmail = input.invitedEmail.trim().toLowerCase();
+      await tx
+        .update(institutionInvitations)
+        .set({ revokedAt: input.now })
+        .where(
+          and(
+            eq(institutionInvitations.institutionId, input.institutionId),
+            eq(institutionInvitations.invitedEmail, normalizedEmail),
+            eq(institutionInvitations.intendedRole, input.intendedRole),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+          ),
+        );
+
+      const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000);
+      const [created] = await tx
+        .insert(institutionInvitations)
+        .values({
+          id: input.invitationId,
+          institutionId: input.institutionId,
+          invitedEmail: normalizedEmail,
+          intendedRole: input.intendedRole,
+          tokenHash: input.tokenHash,
+          expiresAt,
+          createdByUserId: input.actorUserId,
+          createdAt: input.now,
+        })
+        .returning({ id: institutionInvitations.id });
+
+      await tx.insert(emailDeliveryOutbox).values({
+        invitationId: created.id,
+        recipientEmail: normalizedEmail,
+        encryptedPayload: input.encryptedOutbox.ciphertext,
+        keyVersion: input.encryptedOutbox.keyVersion,
+        iv: input.encryptedOutbox.iv,
+        authTag: input.encryptedOutbox.authTag,
+        providerIdempotencyKey: input.providerIdempotencyKey,
+        status: 'pending',
+        nextAttemptAt: input.now,
+        createdAt: input.now,
+        updatedAt: input.now,
+      });
+
+      await tx.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'people.staff.invited',
+        resourceType: 'institution_invitation',
+        resourceId: created.id,
+        metadata: { intendedRole: input.intendedRole },
+      });
+
+      return { invitationId: created.id };
     });
   },
 };

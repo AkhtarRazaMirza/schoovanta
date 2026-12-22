@@ -184,5 +184,16 @@ export interface AttendanceRepository {
   markRecords(input: MarkAttendanceRecordsInput): Promise<MarkAttendanceRecordsResult>;
   submitSession(input: SubmitAttendanceSessionInput): Promise<SubmitAttendanceSessionResult>;
   reopenSession(input: ReopenAttendanceSessionInput): Promise<ReopenAttendanceSessionResult>;
+  cancelSession?(input: {
+    institutionId: string;
+    actorUserId: string;
+    sessionId: string;
+    reason: string;
+  }): Promise<{ id: string; status: string }>;
   correctRecord(input: CorrectAttendanceRecordInput): Promise<CorrectAttendanceRecordResult>;
+  getMonthlyReport?(input: {
+    institutionId: string;
+    academicSessionId: string;
+    monthPrefix: string;
+  }): Promise<Array<{ status: string; count: number }>>;
 }

@@ -1,8 +1,21 @@
 import { pgEnum } from 'drizzle-orm/pg-core';
 export const institutionStatusEnum = pgEnum('institution_status', [
+  'onboarding_pending',
   'active',
+  'restricted',
   'suspended',
   'archived',
+]);
+export const ownerSeatStatusEnum = pgEnum('owner_seat_status', ['pending', 'active', 'vacated']);
+export const totpFactorStatusEnum = pgEnum('totp_factor_status', ['pending', 'active', 'revoked']);
+export const outboxStatusEnum = pgEnum('outbox_status', [
+  'pending',
+  'processing',
+  'retry_scheduled',
+  'provider_accepted',
+  'delivered',
+  'failed_terminal',
+  'delivery_unknown',
 ]);
 export const membershipStatusEnum = pgEnum('membership_status', [
   'invited',

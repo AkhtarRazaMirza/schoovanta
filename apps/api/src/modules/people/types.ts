@@ -259,7 +259,20 @@ export interface ArchivedStudentResult {
   status: string;
 }
 
+export interface InviteStaffInput {
+  institutionId: string;
+  actorUserId: string;
+  invitedEmail: string;
+  intendedRole: 'principal' | 'school_administrator' | 'accountant' | 'teacher';
+  invitationId: string;
+  tokenHash: string;
+  encryptedOutbox: { keyVersion: string; ciphertext: string; iv: string; authTag: string };
+  providerIdempotencyKey: string;
+  now: Date;
+}
+
 export interface PeopleRepository {
+  inviteStaffMember?(input: InviteStaffInput): Promise<{ invitationId: string }>;
   listAvailableStaffUsers(institutionId: string): Promise<AvailableStaffUserItem[]>;
   listStaff(institutionId: string): Promise<StaffListItem[]>;
   createStaff(input: CreateStaffInput): Promise<StaffRecord>;

@@ -14,7 +14,6 @@ import type { AuthRepository } from './types.js';
 import {
   ACCESS_COOKIE_NAME,
   REFRESH_COOKIE_NAME,
-  createRequireInstitution,
   createRequireSession,
   type AuthenticatedRequest,
 } from './middleware.js';
@@ -52,7 +51,14 @@ const loginSchema = z
       .trim()
       .min(2)
       .max(100)
-      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/i),
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/i)
+      .optional(),
+  })
+  .strict();
+
+const activeInstitutionSchema = z
+  .object({
+    institutionId: z.string().uuid(),
   })
   .strict();
 
@@ -199,10 +205,14 @@ export function createAuthRouter(
         const normalizedEmail = parsed.data.email.toLowerCase();
         const user = await repository.findUserByEmail(normalizedEmail);
 
-        const lockoutKey = buildAccountLockoutKey(parsed.data.institutionSlug, user?.id, {
-          type: 'email',
-          value: normalizedEmail,
-        });
+        const lockoutKey = buildAccountLockoutKey(
+          parsed.data.institutionSlug ?? 'global',
+          user?.id,
+          {
+            type: 'email',
+            value: normalizedEmail,
+          },
+        );
         const lockState = await accountLockout.checkLocked(lockoutKey);
         if (lockState.locked) {
           response.setHeader('Retry-After', String(lockState.retryAfterSeconds));
@@ -228,18 +238,22 @@ export function createAuthRouter(
           return;
         }
 
-        const institution = await repository.findInstitutionContext(
-          user.id,
-          parsed.data.institutionSlug,
-        );
-        if (!institution) {
-          sendError(
-            response,
-            403,
-            'INSTITUTION_ACCESS_DENIED',
-            'You do not have active access to this school.',
+        let institution = null;
+        if (parsed.data.institutionSlug) {
+          const found = await repository.findInstitutionContext(
+            user.id,
+            parsed.data.institutionSlug,
           );
-          return;
+          if (!found) {
+            sendError(
+              response,
+              403,
+              'INSTITUTION_ACCESS_DENIED',
+              'You do not have active access to this school.',
+            );
+            return;
+          }
+          institution = found;
         }
 
         if (
@@ -259,7 +273,7 @@ export function createAuthRouter(
         const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
         const createdSessionId = await repository.createSession(
           user.id,
-          institution.id,
+          institution?.id ?? null,
           hashSessionToken(refreshToken),
           expiresAt,
         );
@@ -523,6 +537,11 @@ export function createAuthRouter(
               'ACCOUNT_SETUP_REQUIRED',
               'Provide your name and a password to activate your account.',
             ],
+            owner_seat_conflict: [
+              409,
+              'OWNER_SEAT_CONFLICT',
+              'A single user cannot occupy both School Owner seats for the same institution.',
+            ],
           } as const;
           const [status, code, message] = failures[result.status];
           sendError(response, status, code, message);
@@ -540,7 +559,6 @@ export function createAuthRouter(
   );
 
   const requireSession = createRequireSession(repository);
-  const requireAuth = [requireSession, createRequireInstitution(repository)];
 
   router.post(
     '/password/change',
@@ -625,9 +643,68 @@ export function createAuthRouter(
     },
   );
 
-  router.get('/me', ...requireAuth, (request, response) => {
-    const auth = (request as AuthenticatedRequest).auth!;
-    sendSuccess(response, { user: auth.user, institution: auth.institution });
+  router.post(
+    '/active-institution',
+    csrfAndOriginGuard,
+    requireSession,
+    async (request, response, next) => {
+      try {
+        const parsed = activeInstitutionSchema.safeParse(request.body);
+        if (!parsed.success) {
+          sendError(response, 400, 'VALIDATION_ERROR', 'Provide a valid institutionId.');
+          return;
+        }
+        const auth = (request as AuthenticatedRequest).auth!;
+        if (!repository.setSessionActiveInstitution) {
+          sendError(
+            response,
+            503,
+            'WORKSPACE_SELECTION_UNAVAILABLE',
+            'Workspace selection is unavailable.',
+          );
+          return;
+        }
+        const institution = await repository.setSessionActiveInstitution(
+          auth.sessionId,
+          auth.user.id,
+          parsed.data.institutionId,
+          new Date(),
+        );
+        if (!institution) {
+          sendError(
+            response,
+            403,
+            'INSTITUTION_ACCESS_DENIED',
+            'You do not have active access to this school.',
+          );
+          return;
+        }
+        sendSuccess(response, { institution });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get('/me', requireSession, async (request, response, next) => {
+    try {
+      const auth = (request as AuthenticatedRequest).auth!;
+      let institution = null;
+      if (auth.activeInstitutionId && repository.findInstitutionContextById) {
+        institution =
+          (await repository.findInstitutionContextById(auth.user.id, auth.activeInstitutionId, {
+            allowNonActiveStatuses: ['onboarding_pending', 'restricted'],
+          })) ?? null;
+      } else {
+        const slug = request.header('x-institution-slug');
+        if (slug) {
+          institution = (await repository.findInstitutionContext(auth.user.id, slug)) ?? null;
+        }
+      }
+      sendSuccess(response, { user: auth.user, institution });
+    } catch (error) {
+      next(error);
+    }
   });
 
   router.post('/logout', csrfAndOriginGuard, requireSession, async (request, response, next) => {
