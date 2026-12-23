@@ -148,6 +148,39 @@ export function createFeesRouter(
         });
         sendSuccess(response, created, 201);
       } catch (error) {
+        const code =
+          (error as { code?: string }).code ?? (error as { cause?: { code?: string } }).cause?.code;
+        if (code === 'STUDENT_NOT_FOUND') {
+          sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+          return;
+        }
+        if (code === 'ACADEMIC_SESSION_NOT_FOUND') {
+          sendError(
+            response,
+            404,
+            'ACADEMIC_SESSION_NOT_FOUND',
+            'Academic session not found in this school.',
+          );
+          return;
+        }
+        if (code === 'FEE_CATEGORY_NOT_FOUND') {
+          sendError(
+            response,
+            404,
+            'FEE_CATEGORY_NOT_FOUND',
+            'Fee category not found in this school.',
+          );
+          return;
+        }
+        if (code === '23503') {
+          sendError(
+            response,
+            404,
+            'FEE_RESOURCE_NOT_FOUND',
+            'Referenced student, academic session, or fee category was not found in this school.',
+          );
+          return;
+        }
         next(error);
       }
     },

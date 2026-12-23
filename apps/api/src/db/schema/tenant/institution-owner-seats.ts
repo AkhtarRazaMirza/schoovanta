@@ -23,9 +23,7 @@ export const institutionOwnerSeats = pgTable(
     seatNumber: smallint('seat_number').notNull(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'restrict' }),
     membershipId: uuid('membership_id'),
-    invitationId: uuid('invitation_id').references(() => institutionInvitations.id, {
-      onDelete: 'set null',
-    }),
+    invitationId: uuid('invitation_id'),
     status: ownerSeatStatusEnum('status').default('pending').notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -39,6 +37,11 @@ export const institutionOwnerSeats = pgTable(
       columns: [t.institutionId, t.membershipId],
       foreignColumns: [institutionMemberships.institutionId, institutionMemberships.id],
       name: 'owner_seat_membership_tenant_fk',
+    }),
+    foreignKey({
+      columns: [t.institutionId, t.invitationId],
+      foreignColumns: [institutionInvitations.institutionId, institutionInvitations.id],
+      name: 'owner_seat_invitation_tenant_fk',
     }),
     check('owner_seat_number_check', sql`${t.seatNumber} IN (1, 2)`),
     uniqueIndex('institution_owner_seat_number_unique').on(t.institutionId, t.seatNumber),
