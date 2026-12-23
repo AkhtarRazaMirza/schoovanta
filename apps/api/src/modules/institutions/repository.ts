@@ -148,6 +148,9 @@ export const institutionsRepository: InstitutionsRepository = {
         name: institutions.name,
         slug: institutions.slug,
         status: institutions.status,
+        timezone: institutions.timezone,
+        locale: institutions.locale,
+        currency: institutions.currency,
       })
       .from(institutions)
       .where(eq(institutions.id, institutionId))

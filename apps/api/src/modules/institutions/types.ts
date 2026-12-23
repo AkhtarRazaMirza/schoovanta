@@ -47,7 +47,15 @@ export interface InstitutionsRepository {
     userId: string,
   ): Promise<
     | {
-        institution: { id: string; name: string; slug: string; status: string };
+        institution: {
+          id: string;
+          name: string;
+          slug: string;
+          status: string;
+          timezone: string;
+          locale: string;
+          currency: string;
+        };
         mySeatStatus: 'pending' | 'active' | 'vacated' | null;
         seats: Array<{ seatNumber: number; status: 'pending' | 'active' | 'vacated' }>;
       }
