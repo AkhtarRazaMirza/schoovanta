@@ -1,4 +1,4 @@
-8eb3227369b339670c88e4319503c18fa7e697de4c1add15e5110a960b0c47dd  apps/web/src/app/components/dashboard-sidebar.tsx
+d6106cf0afef7fe46a78ae3e4096b141ec8ffb8015fca42fac7712f92f988a25  apps/web/src/app/components/dashboard-sidebar.tsx
 3e23066a3d3750ba51e130cc387d8362077eb94c47c65e8eb8cbdb98d9c30634  apps/web/src/app/components/schoovanta-mark.tsx
 834f09f51035fde8b6de2f6710564ffd8293e84bb6cd8d2bb03d5aa53efadd4e  apps/web/src/app/components/theme-provider.tsx
 57e7734789a78eb6ad97974b6be22d1dbe0ca8fd9d4e3513aacee961105225be  apps/web/src/app/components/theme-toggle.tsx
@@ -7,9 +7,11 @@ c257c3790a16399058ef72c53fb63a503bc60b63652dc615e385a4a0de8375e4  apps/web/src/a
 199852263871b4ee29275b175a5c5ee3457775ef9a0bc3024729b80921fa6248  apps/web/src/app/dashboard/academics/page.tsx
 55c66a1b1b7f88c09f4542d60e8e1a6f76ca8a863eec23d1263a0f6fb9fa42ba  apps/web/src/app/dashboard/attendance/page.tsx
 65550fa0b24573a87ee12d57029e56e838c2c72ba61ec613506eb667b3644b78  apps/web/src/app/dashboard/fees/page.tsx
-a85256921d81c7588d5fed7b542e47b6e174047baa665fb733a0910b9de6ac75  apps/web/src/app/dashboard/page.tsx
+fb63115f86da43275231c0c49f0b09e2f6789dfa1d7d77e995a1c4adbc7e5424  apps/web/src/app/dashboard/page.tsx
 c5f2b48717cd3c953e09762f4921c18b14833b6090f1332253ba370927329e45  apps/web/src/app/dashboard/principal-dashboard.module.css
 a2835afbe1641081dbcc8c00b07db3b40a5ada39acc03bf2c40df8d3a93bf8fc  apps/web/src/app/dashboard/principal-dashboard.tsx
+31f2f83626f5f3a214bec4f89ab477a190a9c29ca346a63ce4302789a6c53a10  apps/web/src/app/dashboard/settings/page.tsx
+78ca839cf021aaa11319d3f562c7a875e85212dadd0508d6ab9a4bee0de60c52  apps/web/src/app/dashboard/settings/settings.module.css
 c0537508d034d82b0755923611137293734719bc366e7d5129dfd4ea720e882d  apps/web/src/app/dashboard/staff/page.tsx
 8aa02f825317c31762a98a7ff87385e5ae779721ee7eb7bb1e8f2a1edd9491e9  apps/web/src/app/dashboard/students/page.tsx
 874fec5623152d8d2d810c352532860ffb303918d0abacc81a42db3cee3d8a21  apps/web/src/app/design-tokens.css

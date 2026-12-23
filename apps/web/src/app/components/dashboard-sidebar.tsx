@@ -38,6 +38,12 @@ const navigation = [
     icon: '◷',
     permissions: ['attendance.read', 'attendance.read.limited', 'attendance.read.assigned_class'],
   },
+  {
+    href: '/dashboard/settings',
+    label: 'Settings',
+    icon: '⚙',
+    permissions: ['institution.read'],
+  },
 ];
 
 export function DashboardSidebar({

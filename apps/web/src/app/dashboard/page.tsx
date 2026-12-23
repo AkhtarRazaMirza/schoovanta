@@ -16,12 +16,27 @@ type CurrentContext = {
       id: string;
       name: string;
       slug: string;
+      status?: 'onboarding_pending' | 'active' | 'restricted' | 'suspended' | 'archived';
       timezone: string;
       roles: string[];
       permissions: string[];
     };
   };
   error?: { message?: string };
+};
+
+type OnboardingState = {
+  institution: {
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+    timezone: string;
+    locale: string;
+    currency: string;
+  };
+  mySeatStatus: 'pending' | 'active' | 'vacated' | null;
+  seats: Array<{ seatNumber: number; status: 'pending' | 'active' | 'vacated' }>;
 };
 
 async function getActiveAcademicSessionName(slug: string, permissions: string[]) {
@@ -45,6 +60,7 @@ export default function DashboardPage() {
   const router = useRouter();
   const [context, setContext] = useState<CurrentContext['data']>();
   const [academicSessionName, setAcademicSessionName] = useState('');
+  const [onboarding, setOnboarding] = useState<OnboardingState>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -64,12 +80,26 @@ export default function DashboardPage() {
       }
       sessionStorage.setItem('schoovanta_institution_slug', result.data.institution.slug);
       setContext(result.data);
-      setAcademicSessionName(
-        await getActiveAcademicSessionName(
-          result.data.institution.slug,
-          result.data.institution.permissions,
-        ),
-      );
+      if (result.data.institution.status === 'onboarding_pending') {
+        const obRes = await apiFetch(`${API_URL}/api/v1/institutions/current/onboarding`, {
+          credentials: 'include',
+          headers: { 'x-institution-slug': result.data.institution.slug },
+          cache: 'no-store',
+        });
+        if (obRes.ok) {
+          const obBody = (await obRes.json()) as { data?: OnboardingState };
+          if (obBody.data) {
+            setOnboarding(obBody.data);
+          }
+        }
+      } else {
+        setAcademicSessionName(
+          await getActiveAcademicSessionName(
+            result.data.institution.slug,
+            result.data.institution.permissions,
+          ),
+        );
+      }
     } catch {
       setError('Unable to connect to the school workspace. Please retry.');
     } finally {
@@ -100,11 +130,25 @@ export default function DashboardPage() {
           return;
         }
         setContext(result.data);
-        const activeSessionName = await getActiveAcademicSessionName(
-          slug,
-          result.data.institution.permissions,
-        );
-        if (active) setAcademicSessionName(activeSessionName);
+        if (result.data.institution.status === 'onboarding_pending') {
+          const obRes = await apiFetch(`${API_URL}/api/v1/institutions/current/onboarding`, {
+            credentials: 'include',
+            headers: { 'x-institution-slug': slug },
+            cache: 'no-store',
+          });
+          if (obRes.ok && active) {
+            const obBody = (await obRes.json()) as { data?: OnboardingState };
+            if (obBody.data) {
+              setOnboarding(obBody.data);
+            }
+          }
+        } else {
+          const activeSessionName = await getActiveAcademicSessionName(
+            slug,
+            result.data.institution.permissions,
+          );
+          if (active) setAcademicSessionName(activeSessionName);
+        }
       })
       .catch(() => {
         if (active) setError('Unable to connect to the school workspace. Please retry.');
@@ -149,6 +193,71 @@ export default function DashboardPage() {
       </main>
     );
   if (!context) return null;
+
+  if (context.institution.status === 'onboarding_pending') {
+    const activeSeats = onboarding?.seats.filter((seat) => seat.status === 'active').length ?? 0;
+    const totalSeats = onboarding?.seats.length ?? 2;
+    return (
+      <main className="dashboard-page">
+        <DashboardSidebar
+          user={context.user}
+          institution={context.institution}
+          activePath="/dashboard"
+          onSignOut={signOut}
+        />
+        <section id="workspace-main" className="dashboard-main overview-main">
+          <header className="dashboard-topbar">
+            <div>
+              <span className="topbar-label">
+                {onboarding?.institution.name ?? context.institution.name}
+              </span>
+              <h1>Institution Onboarding</h1>
+            </div>
+            <div className="topbar-meta">
+              <span className="role-chip">
+                {onboarding
+                  ? activeSeats + '/' + totalSeats + ' owner seats accepted'
+                  : 'Owner-seat status unavailable'}
+              </span>
+            </div>
+          </header>
+          <div className="welcome-block">
+            <p className="eyebrow">Onboarding in progress</p>
+            <h2>Your school workspace is waiting for both owner invitations to be accepted.</h2>
+            <p>
+              Onboarding details are read-only at this stage. Both distinct School Owners must
+              accept their invitations before operational school modules activate.
+            </p>
+          </div>
+          <div className="workspace-notice" aria-label="Read-only institution profile">
+            <div style={{ display: 'grid', gap: '12px', width: '100%' }}>
+              <p>
+                <strong>Institution profile (read-only)</strong>
+              </p>
+              <p>
+                <strong>Institution name:</strong>{' '}
+                {onboarding?.institution.name ?? context.institution.name}
+              </p>
+              <p>
+                <strong>Timezone:</strong>{' '}
+                {onboarding?.institution.timezone ?? context.institution.timezone}
+              </p>
+              <p>
+                <strong>Locale:</strong> {onboarding?.institution.locale ?? 'Not available'}
+              </p>
+              <p>
+                <strong>Currency:</strong> {onboarding?.institution.currency ?? 'Not available'}
+              </p>
+              <p>
+                <strong>Your owner seat:</strong> {onboarding?.mySeatStatus ?? 'Status unavailable'}
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   if (context.institution.roles.includes('principal')) {
     return <PrincipalDashboard context={context} onSignOut={signOut} />;
   }
