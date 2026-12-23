@@ -24,12 +24,42 @@ type SchoolClass = {
   academicSessionId: string | null;
   sectionsEnabled: boolean | null;
 };
+type SectionItem = {
+  id: string;
+  classOfferingId: string;
+  label: string;
+  classId: string;
+  className: string;
+  academicSessionId: string;
+  sectionId: string;
+  sectionCode: string;
+};
+
+const STANDARD_CLASS_LEVELS = [
+  'Play Group (PG)',
+  'Nursery',
+  'LKG',
+  'UKG',
+  'Class 1',
+  'Class 2',
+  'Class 3',
+  'Class 4',
+  'Class 5',
+  'Class 6',
+  'Class 7',
+  'Class 8',
+  'Class 9',
+  'Class 10',
+  'Class 11',
+  'Class 12',
+];
 
 export default function AcademicsPage() {
   const router = useRouter();
   const [workspace, setWorkspace] = useState<Workspace>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
+  const [sections, setSections] = useState<SectionItem[]>([]);
   const [selectedSession, setSelectedSession] = useState('');
   const [sessionName, setSessionName] = useState('');
   const [startsOn, setStartsOn] = useState('');
@@ -40,9 +70,14 @@ export default function AcademicsPage() {
   const [className, setClassName] = useState('');
   const [sortOrder, setSortOrder] = useState('0');
   const [sectionsEnabled, setSectionsEnabled] = useState(true);
+  const [editingClassId, setEditingClassId] = useState('');
+  const [editClassName, setEditClassName] = useState('');
+  const [editSortOrder, setEditSortOrder] = useState('0');
   const [sectionClass, setSectionClass] = useState('');
   const [sectionCode, setSectionCode] = useState('');
   const [sectionLabel, setSectionLabel] = useState('');
+  const [editingSectionId, setEditingSectionId] = useState('');
+  const [editSectionLabel, setEditSectionLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
@@ -83,7 +118,12 @@ export default function AcademicsPage() {
   async function loadClasses(sessionId = selectedSession) {
     if (!permissions.includes('class_section.read')) return;
     const query = sessionId ? `?academicSessionId=${encodeURIComponent(sessionId)}` : '';
-    setClasses(await request<SchoolClass[]>(`school/classes${query}`));
+    const [classRows, sectionRows] = await Promise.all([
+      request<SchoolClass[]>(`school/classes${query}`),
+      request<SectionItem[]>(`school/sections${query}`),
+    ]);
+    setClasses(classRows);
+    setSections(sectionRows);
   }
 
   useEffect(() => {
@@ -117,10 +157,22 @@ export default function AcademicsPage() {
           setSelectedSession(initial);
           if (granted.includes('class_section.read')) {
             const query = initial ? `?academicSessionId=${encodeURIComponent(initial)}` : '';
-            setClasses(await request<SchoolClass[]>(`school/classes${query}`));
+            const [classRows, sectionRows] = await Promise.all([
+              request<SchoolClass[]>(`school/classes${query}`),
+              request<SectionItem[]>(`school/sections${query}`),
+            ]);
+            if (!active) return;
+            setClasses(classRows);
+            setSections(sectionRows);
           }
         } else if (granted.includes('class_section.read')) {
-          setClasses(await request<SchoolClass[]>('school/classes'));
+          const [classRows, sectionRows] = await Promise.all([
+            request<SchoolClass[]>('school/classes'),
+            request<SectionItem[]>('school/sections'),
+          ]);
+          if (!active) return;
+          setClasses(classRows);
+          setSections(sectionRows);
         }
       } catch (cause) {
         if (active)
@@ -465,10 +517,152 @@ export default function AcademicsPage() {
                           : 'Single class group'
                         : 'Not offered in this session'}
                     </small>
+                    {canManageClasses && editingClassId === item.id ? (
+                      <form
+                        className={styles.form}
+                        style={{ marginTop: '8px' }}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void runAction(async () => {
+                            await request(`school/classes/${item.id}`, 'PATCH', {
+                              name: editClassName,
+                              sortOrder: Number(editSortOrder),
+                            });
+                            setEditingClassId('');
+                          }, 'Class updated.');
+                        }}
+                      >
+                        <label>
+                          Name
+                          <input
+                            required
+                            maxLength={80}
+                            value={editClassName}
+                            onChange={(event) => setEditClassName(event.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Display order
+                          <input
+                            required
+                            type="number"
+                            min="0"
+                            max="1000"
+                            value={editSortOrder}
+                            onChange={(event) => setEditSortOrder(event.target.value)}
+                          />
+                        </label>
+                        <button className={styles.primary} disabled={busy}>
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondary}
+                          disabled={busy}
+                          onClick={() => setEditingClassId('')}
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : null}
                   </div>
-                  <span className={item.isActive ? styles.status : styles.muted}>
-                    {item.isActive ? 'Active' : 'Inactive'}
-                  </span>
+                  <div
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+                  >
+                    <span className={item.isActive ? styles.status : styles.muted}>
+                      {item.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                    {canManageClasses ? (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.secondary}
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingClassId(item.id);
+                            setEditClassName(item.name);
+                            setEditSortOrder(String(item.sortOrder));
+                          }}
+                        >
+                          Edit
+                        </button>
+                        {item.isActive ? (
+                          <button
+                            type="button"
+                            className={styles.secondary}
+                            disabled={busy}
+                            onClick={() => {
+                              if (
+                                typeof window !== 'undefined' &&
+                                !window.confirm(
+                                  `Deactivate class "${item.name}"? Historical offerings and records will be preserved.`,
+                                )
+                              ) {
+                                return;
+                              }
+                              void runAction(async () => {
+                                await request(`school/classes/${item.id}/deactivate`, 'POST');
+                              }, 'Class deactivated.');
+                            }}
+                          >
+                            Deactivate
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={styles.secondary}
+                            disabled={busy}
+                            onClick={() => {
+                              void runAction(async () => {
+                                await request(`school/classes/${item.id}`, 'PATCH', {
+                                  isActive: true,
+                                });
+                              }, 'Class reactivated.');
+                            }}
+                          >
+                            Reactivate
+                          </button>
+                        )}
+                        {item.offeringId ? (
+                          <button
+                            type="button"
+                            className={styles.secondary}
+                            disabled={busy}
+                            onClick={() => {
+                              void runAction(async () => {
+                                await request(
+                                  `school/class-offerings/${item.offeringId}`,
+                                  'PATCH',
+                                  {
+                                    sectionsEnabled: !item.sectionsEnabled,
+                                  },
+                                );
+                              }, `Section mode updated for ${item.name}.`);
+                            }}
+                          >
+                            {item.sectionsEnabled ? 'Use single group' : 'Enable sections'}
+                          </button>
+                        ) : selectedSession && item.isActive ? (
+                          <button
+                            type="button"
+                            className={styles.secondary}
+                            disabled={busy}
+                            onClick={() => {
+                              void runAction(async () => {
+                                await request('school/class-offerings', 'POST', {
+                                  schoolClassId: item.id,
+                                  academicSessionId: selectedSession,
+                                  sectionsEnabled: true,
+                                });
+                              }, `${item.name} offered in selected session.`);
+                            }}
+                          >
+                            Offer in session
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
                 </article>
               ))}
             </div>
@@ -481,17 +675,14 @@ export default function AcademicsPage() {
               onSubmit={(event) => {
                 event.preventDefault();
                 void runAction(async () => {
-                  const created = await request<{ id: string }>('school/classes', 'POST', {
+                  await request<{ id: string }>('school/classes', 'POST', {
                     name: className,
                     sortOrder: Number(sortOrder),
+                    ...(selectedSession
+                      ? { academicSessionId: selectedSession, sectionsEnabled }
+                      : {}),
                   });
                   setClassName('');
-                  if (selectedSession)
-                    await request('school/class-offerings', 'POST', {
-                      schoolClassId: created.id,
-                      academicSessionId: selectedSession,
-                      sectionsEnabled,
-                    });
                 }, 'Class saved.');
               }}
             >
@@ -499,11 +690,17 @@ export default function AcademicsPage() {
                 Class name
                 <input
                   required
+                  list="schoovanta-class-levels"
                   maxLength={80}
                   value={className}
                   onChange={(event) => setClassName(event.target.value)}
                   placeholder="Class 1"
                 />
+                <datalist id="schoovanta-class-levels">
+                  {STANDARD_CLASS_LEVELS.map((level) => (
+                    <option key={level} value={level} />
+                  ))}
+                </datalist>
               </label>
               <label>
                 Display order
@@ -591,6 +788,81 @@ export default function AcademicsPage() {
               </button>
             </form>
           ) : null}
+          <div style={{ marginTop: '20px', display: 'grid', gap: '10px' }}>
+            <div className={styles.panelHeading}>
+              <div>
+                <p className={styles.kicker}>03 / SECTION OFFERINGS</p>
+                <h3>Sections in selected session</h3>
+              </div>
+              <span>{sections.length} sections</span>
+            </div>
+            {sections.length ? (
+              <div className={styles.classList}>
+                {sections.map((section) => (
+                  <article className={styles.classRow} key={section.id}>
+                    <span className={styles.order}>{section.sectionCode}</span>
+                    <div>
+                      <strong>
+                        {section.className} — {section.label}
+                      </strong>
+                      <small>Stable section code: {section.sectionCode}</small>
+                      {canManageClasses && editingSectionId === section.id ? (
+                        <form
+                          className={styles.form}
+                          style={{ marginTop: '8px' }}
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void runAction(async () => {
+                              await request(`school/sections/${section.id}`, 'PATCH', {
+                                label: editSectionLabel,
+                              });
+                              setEditingSectionId('');
+                            }, 'Section label updated.');
+                          }}
+                        >
+                          <label>
+                            Offering label
+                            <input
+                              required
+                              maxLength={40}
+                              value={editSectionLabel}
+                              onChange={(event) => setEditSectionLabel(event.target.value)}
+                            />
+                          </label>
+                          <button className={styles.primary} disabled={busy}>
+                            Save label
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.secondary}
+                            disabled={busy}
+                            onClick={() => setEditingSectionId('')}
+                          >
+                            Cancel
+                          </button>
+                        </form>
+                      ) : null}
+                    </div>
+                    {canManageClasses ? (
+                      <button
+                        type="button"
+                        className={styles.secondary}
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingSectionId(section.id);
+                          setEditSectionLabel(section.label);
+                        }}
+                      >
+                        Edit label
+                      </button>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className={styles.empty}>No sections are configured for this session.</p>
+            )}
+          </div>
         </section>
         {!canReadAcademics && !canManageClasses && !canManageSessions ? (
           <p className={styles.empty}>
