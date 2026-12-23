@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import {
+  academicSessions,
   auditEvents,
   feeCategories,
   feePayments,
@@ -10,6 +11,7 @@ import {
   financialLedgerEntries,
   financialPeriods,
   institutionPaymentMethods,
+  students,
 } from '../../db/schema.js';
 import type { FeesRepository } from './types.js';
 
@@ -123,6 +125,51 @@ export const feesRepository: FeesRepository = {
 
   async createCharge(input) {
     return db.transaction(async (tx) => {
+      const [student] = await tx
+        .select({ id: students.id })
+        .from(students)
+        .where(
+          and(eq(students.id, input.studentId), eq(students.institutionId, input.institutionId)),
+        )
+        .limit(1);
+      if (!student) {
+        const err = new Error('Student not found.');
+        (err as { code?: string }).code = 'STUDENT_NOT_FOUND';
+        throw err;
+      }
+
+      const [academicSession] = await tx
+        .select({ id: academicSessions.id })
+        .from(academicSessions)
+        .where(
+          and(
+            eq(academicSessions.id, input.academicSessionId),
+            eq(academicSessions.institutionId, input.institutionId),
+          ),
+        )
+        .limit(1);
+      if (!academicSession) {
+        const err = new Error('Academic session not found.');
+        (err as { code?: string }).code = 'ACADEMIC_SESSION_NOT_FOUND';
+        throw err;
+      }
+
+      const [category] = await tx
+        .select({ id: feeCategories.id })
+        .from(feeCategories)
+        .where(
+          and(
+            eq(feeCategories.id, input.feeCategoryId),
+            eq(feeCategories.institutionId, input.institutionId),
+          ),
+        )
+        .limit(1);
+      if (!category) {
+        const err = new Error('Fee category not found.');
+        (err as { code?: string }).code = 'FEE_CATEGORY_NOT_FOUND';
+        throw err;
+      }
+
       const periodId = await resolveOpenFinancialPeriodId(tx, input.institutionId);
       const effectiveDate = new Date().toISOString().slice(0, 10);
       const feeRecordId = randomUUID();

@@ -10,6 +10,7 @@ import {
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
 import { schoolRepository } from './repository.js';
+import { institutionSettingsPatchSchema } from './settings-validation.js';
 import type { SchoolRepository } from './types.js';
 
 const sessionIdSchema = z.string().uuid();
@@ -79,72 +80,35 @@ export function createSchoolRouter(
   router.patch(
     '/settings',
     ...requireSchool,
-    requirePermission('institution.manage'),
+    requirePermission('institution.update'),
     async (request, response, next) => {
-      const attendancePolicySchema = z
-        .object({
-          markingWindow: z
-            .object({
-              opensAt: z
-                .string()
-                .regex(/^\d{2}:\d{2}$/)
-                .optional(),
-              closesAt: z
-                .string()
-                .regex(/^\d{2}:\d{2}$/)
-                .optional(),
-            })
-            .strict()
-            .optional(),
-          lateCutoff: z
-            .string()
-            .regex(/^\d{2}:\d{2}$/)
-            .nullable()
-            .optional(),
-          holidays: z
-            .object({
-              weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
-              dates: z.array(z.iso.date()).max(120).optional(),
-            })
-            .strict()
-            .optional(),
-          leaveStatuses: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
-          excusedEnabled: z.boolean().optional(),
-          halfDayEnabled: z.boolean().optional(),
-        })
-        .strict();
-      const calendarPolicySchema = z
-        .object({
-          workingDays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
-          holidays: z
-            .array(
-              z
-                .object({
-                  date: z.iso.date(),
-                  name: z.string().trim().min(2).max(120),
-                })
-                .strict(),
-            )
-            .max(120)
-            .optional(),
-        })
-        .strict();
-      const schema = z
-        .object({
-          name: z.string().trim().min(2).max(180).optional(),
-          timezone: z.string().trim().min(2).max(64).optional(),
-          locale: z.string().trim().min(2).max(20).optional(),
-          currency: z.string().trim().length(3).optional(),
-          attendancePolicy: attendancePolicySchema.optional(),
-          calendarPolicy: calendarPolicySchema.optional(),
-        })
-        .strict();
-      const parsed = schema.safeParse(request.body);
+      const parsed = institutionSettingsPatchSchema.safeParse(request.body);
       if (!parsed.success) {
-        sendError(response, 400, 'VALIDATION_ERROR', 'Provide valid institution settings.');
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid institution settings.',
+          parsed.error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
+        );
         return;
       }
       const auth = (request as AuthenticatedRequest).auth!;
+      const isSchoolOwner = auth.institution!.roles.includes('school_owner');
+      const touchesOwnerOnlyFields =
+        parsed.data.name !== undefined ||
+        parsed.data.timezone !== undefined ||
+        parsed.data.locale !== undefined ||
+        parsed.data.currency !== undefined;
+      if (!isSchoolOwner && touchesOwnerOnlyFields) {
+        sendError(
+          response,
+          403,
+          'INSUFFICIENT_ROLE_AUTHORITY',
+          'Only a School Owner may update institution identity or regional settings.',
+        );
+        return;
+      }
       if (!repository.updateInstitutionSettings) {
         sendError(response, 503, 'SETTINGS_UNAVAILABLE', 'Settings update is unavailable.');
         return;

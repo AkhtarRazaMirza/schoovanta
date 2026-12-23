@@ -39,6 +39,7 @@ export const institutionInvitations = pgTable(
       name: 'institution_invitation_institution_fk',
     }),
     uniqueIndex('institution_invitation_token_hash_unique').on(t.tokenHash),
+    uniqueIndex('institution_invitation_tenant_id_unique').on(t.institutionId, t.id),
     uniqueIndex('institution_invitation_pending_unique')
       .on(t.institutionId, sql`lower(${t.invitedEmail})`, t.intendedRole)
       .where(sql`${t.acceptedAt} IS NULL AND ${t.revokedAt} IS NULL`),

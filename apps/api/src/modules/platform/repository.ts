@@ -3,8 +3,11 @@ import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import { withPgSerializationRetry } from '../../db/retry.js';
 import {
+  attendanceSessions,
+  auditEvents,
   emailDeliveryOutbox,
   institutionOwnerSeats,
+  institutionSettings,
   institutions,
   platformAuditEvents,
   platformBackupCodes,
@@ -56,7 +59,7 @@ export const platformRepository: PlatformRepository = {
     return Boolean(row);
   },
 
-  async suspendInstitution({ actorUserId, institutionId, reason, now }) {
+  async suspendInstitution({ actorUserId, institutionId, reason, incidentRef, now }) {
     return db.transaction(async (tx) => {
       const [inst] = await tx
         .select({ id: institutions.id, status: institutions.status })
@@ -71,13 +74,35 @@ export const platformRepository: PlatformRepository = {
         .update(institutions)
         .set({ status: 'suspended', updatedAt: now })
         .where(eq(institutions.id, institutionId));
+
+      const owners = await tx
+        .select({ userId: users.id, email: users.email })
+        .from(platformRoleAssignments)
+        .innerJoin(users, eq(users.id, platformRoleAssignments.userId))
+        .where(and(eq(platformRoleAssignments.role, 'platform_owner'), eq(users.isActive, true)));
+
+      for (const owner of owners) {
+        await tx.insert(securityNotificationOutbox).values({
+          userId: owner.userId,
+          eventType: 'platform.school.emergency_suspended',
+          recipientEmail: owner.email,
+          providerIdempotencyKey: `suspend:${institutionId}:${owner.userId}:${now.getTime()}`,
+          nextAttemptAt: now,
+        });
+      }
+
       await tx.insert(platformAuditEvents).values({
         actorUserId,
         institutionId,
         action: 'platform.institution.suspended',
         targetType: 'institution',
         targetId: institutionId,
-        metadata: { previousStatus: inst.status, reason },
+        metadata: {
+          previousStatus: inst.status,
+          reason,
+          incidentRef: incidentRef ?? null,
+          notifiedOwnerCount: owners.length,
+        },
       });
       return 'suspended' as const;
     });
@@ -768,7 +793,13 @@ export const platformRepository: PlatformRepository = {
   async approveSupportWriteAction(input) {
     return db.transaction(async (tx) => {
       const [grant] = await tx
-        .select({ id: supportAccessGrants.id, status: supportAccessGrants.status })
+        .select({
+          id: supportAccessGrants.id,
+          status: supportAccessGrants.status,
+          recipientUserId: supportAccessGrants.recipientUserId,
+          expiresAt: supportAccessGrants.expiresAt,
+          revokedAt: supportAccessGrants.revokedAt,
+        })
         .from(supportAccessGrants)
         .where(
           and(
@@ -776,8 +807,32 @@ export const platformRepository: PlatformRepository = {
             eq(supportAccessGrants.institutionId, input.institutionId),
           ),
         )
+        .for('share')
         .limit(1);
-      if (!grant || grant.status !== 'active') return undefined;
+      if (
+        !grant ||
+        grant.status !== 'active' ||
+        grant.revokedAt !== null ||
+        !grant.expiresAt ||
+        grant.expiresAt <= input.now ||
+        grant.recipientUserId !== input.requestedByUserId
+      ) {
+        return undefined;
+      }
+
+      const [resource] = await tx
+        .select({ id: supportAccessGrantResources.id })
+        .from(supportAccessGrantResources)
+        .where(
+          and(
+            eq(supportAccessGrantResources.institutionId, input.institutionId),
+            eq(supportAccessGrantResources.supportAccessGrantId, input.grantId),
+            eq(supportAccessGrantResources.resourceType, input.resourceType),
+            eq(supportAccessGrantResources.resourceId, input.resourceId),
+          ),
+        )
+        .limit(1);
+      if (!resource) return undefined;
 
       const [approval] = await tx
         .insert(supportAccessActionApprovals)
@@ -814,10 +869,15 @@ export const platformRepository: PlatformRepository = {
     grantId,
     actorUserId,
     institutionId,
+    supportCaseId,
     resourceType,
     resourceId,
+    requestId,
     now,
   }) {
+    const normalizedCaseId = supportCaseId.trim();
+    if (!normalizedCaseId) return undefined;
+
     const [grant] = await db
       .select({
         id: supportAccessGrants.id,
@@ -843,6 +903,7 @@ export const platformRepository: PlatformRepository = {
           eq(supportAccessGrants.id, grantId),
           eq(supportAccessGrants.institutionId, institutionId),
           eq(supportAccessGrants.recipientUserId, actorUserId),
+          eq(supportAccessGrants.supportCaseId, normalizedCaseId),
           eq(supportAccessGrants.status, 'active'),
           isNull(supportAccessGrants.revokedAt),
           gt(supportAccessGrants.expiresAt, now),
@@ -854,7 +915,7 @@ export const platformRepository: PlatformRepository = {
 
     if (!grant || !grant.approvedByOwnerUserId || !grant.expiresAt) return undefined;
 
-    return {
+    return Object.freeze({
       grantId: grant.id,
       institutionId: grant.institutionId,
       recipientUserId: grant.recipientUserId,
@@ -864,7 +925,326 @@ export const platformRepository: PlatformRepository = {
       expiresAt: grant.expiresAt,
       resourceType,
       resourceId,
-    };
+      requestId: requestId ?? randomUUID(),
+    });
+  },
+
+  async consumeSupportWriteApproval(input) {
+    return db.transaction(async (tx) => {
+      const [consumed] = await tx
+        .update(supportAccessActionApprovals)
+        .set({
+          status: 'consumed',
+          consumedAt: input.now,
+          consumedByUserId: input.actorUserId,
+        })
+        .where(
+          and(
+            eq(supportAccessActionApprovals.institutionId, input.institutionId),
+            eq(supportAccessActionApprovals.supportAccessGrantId, input.grantId),
+            eq(supportAccessActionApprovals.resourceType, input.resourceType),
+            eq(supportAccessActionApprovals.resourceId, input.resourceId),
+            eq(supportAccessActionApprovals.actionCode, input.actionCode),
+            eq(supportAccessActionApprovals.status, 'approved'),
+          ),
+        )
+        .returning({ id: supportAccessActionApprovals.id });
+      if (!consumed) return undefined;
+
+      await tx.insert(platformAuditEvents).values({
+        actorUserId: input.actorUserId,
+        institutionId: input.institutionId,
+        supportAccessGrantId: input.grantId,
+        action: 'platform.support_action.consumed',
+        targetType: input.resourceType,
+        targetId: input.resourceId,
+        metadata: { actionCode: input.actionCode, approvalId: consumed.id },
+      });
+      return { approvalId: consumed.id };
+    });
+  },
+
+  async readAttendanceSessionWithSupportContext({
+    grantId,
+    actorUserId,
+    institutionId,
+    supportCaseId,
+    sessionId,
+    requestId,
+    now,
+  }) {
+    const normalizedCaseId = supportCaseId.trim();
+    if (!normalizedCaseId) {
+      return { ok: false as const, reason: 'support_access_denied' as const };
+    }
+    const serverRequestId = requestId || randomUUID();
+
+    return db.transaction(async (tx) => {
+      // Lock the support grant inside the read transaction so revocation and read serialize deterministically
+      const [grant] = await tx
+        .select({
+          id: supportAccessGrants.id,
+          institutionId: supportAccessGrants.institutionId,
+          recipientUserId: supportAccessGrants.recipientUserId,
+          approvedByOwnerUserId: supportAccessGrants.approvedByOwnerUserId,
+          supportCaseId: supportAccessGrants.supportCaseId,
+          status: supportAccessGrants.status,
+          grantVersion: supportAccessGrants.grantVersion,
+          expiresAt: supportAccessGrants.expiresAt,
+          revokedAt: supportAccessGrants.revokedAt,
+        })
+        .from(supportAccessGrants)
+        .where(
+          and(
+            eq(supportAccessGrants.id, grantId),
+            eq(supportAccessGrants.institutionId, institutionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+
+      if (
+        !grant ||
+        grant.status !== 'active' ||
+        grant.revokedAt !== null ||
+        !grant.expiresAt ||
+        grant.expiresAt <= now ||
+        grant.recipientUserId !== actorUserId ||
+        grant.supportCaseId !== normalizedCaseId ||
+        !grant.approvedByOwnerUserId
+      ) {
+        return { ok: false as const, reason: 'support_access_denied' as const };
+      }
+
+      const [resource] = await tx
+        .select({ id: supportAccessGrantResources.id })
+        .from(supportAccessGrantResources)
+        .where(
+          and(
+            eq(supportAccessGrantResources.institutionId, grant.institutionId),
+            eq(supportAccessGrantResources.supportAccessGrantId, grant.id),
+            eq(supportAccessGrantResources.resourceType, 'attendance_session'),
+            eq(supportAccessGrantResources.resourceId, sessionId),
+          ),
+        )
+        .limit(1);
+      if (!resource) {
+        return { ok: false as const, reason: 'support_access_denied' as const };
+      }
+
+      const supportContext = Object.freeze({
+        grantId: grant.id,
+        institutionId: grant.institutionId,
+        recipientUserId: grant.recipientUserId,
+        approvedByOwnerUserId: grant.approvedByOwnerUserId,
+        supportCaseId: grant.supportCaseId,
+        grantVersion: grant.grantVersion,
+        expiresAt: grant.expiresAt,
+        resourceType: 'attendance_session',
+        resourceId: sessionId,
+        requestId: serverRequestId,
+      });
+
+      const [session] = await tx
+        .select({
+          id: attendanceSessions.id,
+          institutionId: attendanceSessions.institutionId,
+          attendanceDate: attendanceSessions.attendanceDate,
+          status: attendanceSessions.status,
+        })
+        .from(attendanceSessions)
+        .where(
+          and(
+            eq(attendanceSessions.institutionId, supportContext.institutionId),
+            eq(attendanceSessions.id, supportContext.resourceId),
+          ),
+        )
+        .limit(1);
+      if (!session) {
+        return { ok: false as const, reason: 'resource_not_found' as const };
+      }
+
+      await tx.insert(platformAuditEvents).values({
+        actorUserId,
+        institutionId: supportContext.institutionId,
+        supportAccessGrantId: supportContext.grantId,
+        action: 'platform.support_read.attendance_session',
+        targetType: 'attendance_session',
+        targetId: session.id,
+        metadata: {
+          requestId: supportContext.requestId,
+          supportCaseId: supportContext.supportCaseId,
+          grantVersion: supportContext.grantVersion,
+        },
+      });
+
+      return { ok: true as const, supportContext, session };
+    });
+  },
+
+  async updateInstitutionSettingsWithSupportContext({
+    grantId,
+    actorUserId,
+    institutionId,
+    supportCaseId,
+    excusedEnabled,
+    reason,
+    requestId,
+    now,
+  }) {
+    const normalizedCaseId = supportCaseId.trim();
+    if (!normalizedCaseId) {
+      return { ok: false as const, reason: 'support_access_denied' as const };
+    }
+
+    return db.transaction(async (tx) => {
+      // Lock the support grant inside the write transaction so revocation cannot race with execution
+      const [grant] = await tx
+        .select({
+          id: supportAccessGrants.id,
+          institutionId: supportAccessGrants.institutionId,
+          recipientUserId: supportAccessGrants.recipientUserId,
+          approvedByOwnerUserId: supportAccessGrants.approvedByOwnerUserId,
+          supportCaseId: supportAccessGrants.supportCaseId,
+          status: supportAccessGrants.status,
+          grantVersion: supportAccessGrants.grantVersion,
+          expiresAt: supportAccessGrants.expiresAt,
+          revokedAt: supportAccessGrants.revokedAt,
+        })
+        .from(supportAccessGrants)
+        .where(
+          and(
+            eq(supportAccessGrants.id, grantId),
+            eq(supportAccessGrants.institutionId, institutionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+
+      if (
+        !grant ||
+        grant.status !== 'active' ||
+        grant.revokedAt !== null ||
+        !grant.expiresAt ||
+        grant.expiresAt <= now ||
+        grant.recipientUserId !== actorUserId ||
+        grant.supportCaseId !== normalizedCaseId ||
+        !grant.approvedByOwnerUserId
+      ) {
+        return { ok: false as const, reason: 'support_access_denied' as const };
+      }
+
+      const [resource] = await tx
+        .select({ id: supportAccessGrantResources.id })
+        .from(supportAccessGrantResources)
+        .where(
+          and(
+            eq(supportAccessGrantResources.institutionId, grant.institutionId),
+            eq(supportAccessGrantResources.supportAccessGrantId, grant.id),
+            eq(supportAccessGrantResources.resourceType, 'institution_settings'),
+            eq(supportAccessGrantResources.resourceId, institutionId),
+          ),
+        )
+        .limit(1);
+      if (!resource) {
+        return { ok: false as const, reason: 'support_access_denied' as const };
+      }
+
+      const supportContext = Object.freeze({
+        grantId: grant.id,
+        institutionId: grant.institutionId,
+        recipientUserId: grant.recipientUserId,
+        approvedByOwnerUserId: grant.approvedByOwnerUserId,
+        supportCaseId: grant.supportCaseId,
+        grantVersion: grant.grantVersion,
+        expiresAt: grant.expiresAt,
+        resourceType: 'institution_settings',
+        resourceId: institutionId,
+        requestId: requestId || randomUUID(),
+      });
+
+      const [existing] = await tx
+        .select({
+          institutionId: institutionSettings.institutionId,
+          attendancePolicy: institutionSettings.attendancePolicy,
+        })
+        .from(institutionSettings)
+        .where(eq(institutionSettings.institutionId, supportContext.institutionId))
+        .for('update')
+        .limit(1);
+      if (!existing) {
+        return { ok: false as const, reason: 'resource_not_found' as const };
+      }
+
+      const [consumed] = await tx
+        .update(supportAccessActionApprovals)
+        .set({
+          status: 'consumed',
+          consumedAt: now,
+          consumedByUserId: actorUserId,
+        })
+        .where(
+          and(
+            eq(supportAccessActionApprovals.institutionId, supportContext.institutionId),
+            eq(supportAccessActionApprovals.supportAccessGrantId, supportContext.grantId),
+            eq(supportAccessActionApprovals.resourceType, 'institution_settings'),
+            eq(supportAccessActionApprovals.resourceId, supportContext.resourceId),
+            eq(supportAccessActionApprovals.actionCode, 'institution.settings.support_patch'),
+            eq(supportAccessActionApprovals.status, 'approved'),
+          ),
+        )
+        .returning({ id: supportAccessActionApprovals.id });
+      if (!consumed) {
+        return { ok: false as const, reason: 'write_approval_required' as const };
+      }
+
+      await tx
+        .update(institutionSettings)
+        .set({
+          attendancePolicy: { ...existing.attendancePolicy, excusedEnabled },
+          updatedAt: now,
+        })
+        .where(eq(institutionSettings.institutionId, supportContext.institutionId));
+
+      await tx.insert(auditEvents).values({
+        institutionId: supportContext.institutionId,
+        actorUserId: null,
+        action: 'institution.settings.support_patch',
+        resourceType: 'institution_settings',
+        resourceId: supportContext.institutionId,
+        metadata: {
+          requestId: supportContext.requestId,
+          reason,
+          excusedEnabled,
+          supportActorUserId: actorUserId,
+          supportAccessGrantId: supportContext.grantId,
+          grantVersion: supportContext.grantVersion,
+          approvalId: consumed.id,
+        },
+      });
+      await tx.insert(platformAuditEvents).values({
+        actorUserId,
+        institutionId: supportContext.institutionId,
+        supportAccessGrantId: supportContext.grantId,
+        action: 'platform.support_write.institution_settings',
+        targetType: 'institution_settings',
+        targetId: supportContext.institutionId,
+        metadata: {
+          requestId: supportContext.requestId,
+          reason,
+          approvalId: consumed.id,
+          supportCaseId: supportContext.supportCaseId,
+          grantVersion: supportContext.grantVersion,
+        },
+      });
+
+      return {
+        ok: true as const,
+        supportContext,
+        approvalId: consumed.id,
+        institutionId: supportContext.institutionId,
+      };
+    });
   },
 
   async approveProductionMigration({ actorUserId, migrationName, checksum }) {
@@ -898,6 +1278,7 @@ export const platformRepository: PlatformRepository = {
             eq(platformAuditEvents.targetId, migrationName),
           ),
         )
+        .for('update')
         .limit(1);
 
       if (!approval) return { ok: false as const, reason: 'approval_not_found' as const };
@@ -907,6 +1288,20 @@ export const platformRepository: PlatformRepository = {
       const meta = approval.metadata as { checksum?: string };
       if (meta.checksum !== checksum) {
         return { ok: false as const, reason: 'checksum_mismatch' as const };
+      }
+
+      const [alreadyExecuted] = await tx
+        .select({ id: platformAuditEvents.id })
+        .from(platformAuditEvents)
+        .where(
+          and(
+            eq(platformAuditEvents.action, 'platform.migration.executed'),
+            sql`${platformAuditEvents.metadata}->>'approvalEventId' = ${approvalEventId}`,
+          ),
+        )
+        .limit(1);
+      if (alreadyExecuted) {
+        return { ok: false as const, reason: 'already_executed' as const };
       }
 
       const [execEvent] = await tx

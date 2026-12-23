@@ -338,7 +338,7 @@ describe('Day 4 PostgreSQL authentication and session integration (requires 0026
     const { hashSessionToken } = await import('../src/modules/auth/password.js');
     const { auditEvents, institutions, institutionMemberships, users, sessions } =
       await import('../src/db/schema.js');
-    const { eq } = await import('drizzle-orm');
+    const { and, eq } = await import('drizzle-orm');
 
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const [inst] = await db
@@ -422,7 +422,7 @@ describe('Day 4 PostgreSQL authentication and session integration (requires 0026
     const { authRepository } = await import('../src/modules/auth/repository.js');
     const { hashPassword, verifyPassword } = await import('../src/modules/auth/password.js');
     const { users } = await import('../src/db/schema.js');
-    const { eq } = await import('drizzle-orm');
+    const { and, eq } = await import('drizzle-orm');
 
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const oldScryptHash = 'scrypt$16384$8$1$abcdefghijklmnopqrstuv$0123456789abcdef';
@@ -768,7 +768,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
 
   it('enforces atomic TOTP step replay guard and fenced outbox lease reclamation + delivery_unknown in PostgreSQL', async () => {
     const { randomUUID } = await import('node:crypto');
-    const { eq } = await import('drizzle-orm');
+    const { and, eq } = await import('drizzle-orm');
     const { hashPassword } = await import('../src/modules/auth/password.js');
     const { encryptWithKeyRing, generateTotpSecret } =
       await import('../src/modules/platform/crypto.js');
@@ -911,10 +911,12 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
 
 describe('Days 7-24 PostgreSQL two-tenant isolation, imports & V1 basic fees', () => {
   it('enforces two-tenant isolation across school, imports, and V1 manual fee payments in PostgreSQL', async () => {
-    const { eq } = await import('drizzle-orm');
+    const { and, eq } = await import('drizzle-orm');
     const { hashPassword } = await import('../src/modules/auth/password.js');
     const { feesRepository } = await import('../src/modules/fees/repository.js');
     const { importsRepository } = await import('../src/modules/imports/repository.js');
+    const { attendanceRepository } = await import('../src/modules/attendance/repository.js');
+    const { institutionsRepository } = await import('../src/modules/institutions/repository.js');
     const { schoolRepository } = await import('../src/modules/school/repository.js');
     const {
       academicSessions,
@@ -1113,7 +1115,7 @@ describe('Days 7-24 PostgreSQL two-tenant isolation, imports & V1 basic fees', (
 
 describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecycles', () => {
   it('enforces Day 5 concurrent backup-code redemption & MFA challenge scoping, Day 6 governance, and Days 9-10 academic/class/section lifecycles', async () => {
-    const { eq } = await import('drizzle-orm');
+    const { and, eq } = await import('drizzle-orm');
     const { hashPassword } = await import('../src/modules/auth/password.js');
     const { platformRepository } = await import('../src/modules/platform/repository.js');
     const { schoolRepository } = await import('../src/modules/school/repository.js');
@@ -1251,6 +1253,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
         grantId,
         actorUserId: adminCreate.userId,
         institutionId: instA.id,
+        supportCaseId: `CASE-${suffix}`,
         resourceType: 'school_class',
         resourceId: 'cls-1',
         now,
@@ -1261,6 +1264,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
           grantId,
           actorUserId: adminCreate.userId,
           institutionId: instB.id,
+          supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
           resourceId: 'cls-1',
           now,
@@ -1279,6 +1283,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
           grantId,
           actorUserId: adminCreate.userId,
           institutionId: instA.id,
+          supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
           resourceId: 'cls-1',
           now,
@@ -1453,6 +1458,2449 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
       } catch {
         // Append-only audit triggers preserve historical audit rows
       }
+    }
+  });
+});
+
+describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessContext & Migration Governance', () => {
+  it('enforces seeded platform permissions, school-role separation, suspension notifications, immutable SupportAccessContext, and single-use migration governance', async () => {
+    const { and, eq } = await import('drizzle-orm');
+    const { seedPermissions } = await import('../src/db/seeds/permissions.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { platformRepository } = await import('../src/modules/platform/repository.js');
+    const {
+      institutionMemberships,
+      institutions,
+      membershipRoles,
+      platformRoleAssignments,
+      securityNotificationOutbox,
+      users,
+    } = await import('../src/db/schema.js');
+
+    await seedPermissions();
+
+    const suffix = Date.now();
+    const now = new Date();
+    const [owner] = await db
+      .insert(users)
+      .values({
+        email: `d6-po-${suffix}@schoovanta.test`,
+        fullName: 'Day 6 Platform Owner',
+        passwordHash: await hashPassword('Owner-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [schoolUser] = await db
+      .insert(users)
+      .values({
+        email: `d6-so-${suffix}@schoovanta.test`,
+        fullName: 'Day 6 School Owner',
+        passwordHash: await hashPassword('School-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    await db.insert(platformRoleAssignments).values({ userId: owner.id, role: 'platform_owner' });
+
+    const adminCreate = await platformRepository.createPlatformAdministrator!({
+      actorUserId: owner.id,
+      email: `d6-pa-${suffix}@schoovanta.test`,
+      fullName: 'Day 6 Platform Admin',
+      passwordHash: await hashPassword('Admin-Pass-123!'),
+      now,
+    });
+    if (!adminCreate.ok) throw new Error('Expected platform administrator creation to succeed');
+    const adminId = adminCreate.userId;
+
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `D6 School A ${suffix}`, slug: `d6-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `D6 School B ${suffix}`, slug: `d6-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+
+    const [mem] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instA.id, userId: schoolUser.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+    await db
+      .insert(membershipRoles)
+      .values({ institutionId: instA.id, membershipId: mem.id, role: 'school_owner' });
+
+    try {
+      // 1. Seeded platform RBAC & separation from school membership
+      expect(
+        await platformRepository.hasPlatformPermission!(owner.id, 'platform.admin.create'),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(owner.id, 'platform.school.restore'),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(adminId, 'platform.school.suspend'),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(adminId, 'platform.support.request'),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(
+          adminId,
+          'platform.migration.execute_approved',
+        ),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(adminId, 'platform.admin.create'),
+      ).toBe(false);
+      expect(
+        await platformRepository.hasPlatformPermission!(adminId, 'platform.school.restore'),
+      ).toBe(false);
+      expect(
+        await platformRepository.hasPlatformPermission!(schoolUser.id, 'platform.school.suspend'),
+      ).toBe(false);
+      expect(await platformRepository.hasPlatformRole(schoolUser.id, 'platform_owner')).toBe(false);
+
+      // 2. Emergency suspension notifies Platform Owner & Owner restores
+      expect(
+        await platformRepository.suspendInstitution!({
+          actorUserId: adminId,
+          institutionId: instA.id,
+          reason: 'Suspected credential compromise',
+          incidentRef: `INC-${suffix}`,
+          now,
+        }),
+      ).toBe('suspended');
+      const ownerAlerts = await db
+        .select({ eventType: securityNotificationOutbox.eventType })
+        .from(securityNotificationOutbox)
+        .where(eq(securityNotificationOutbox.userId, owner.id));
+      expect(ownerAlerts.some((a) => a.eventType === 'platform.school.emergency_suspended')).toBe(
+        true,
+      );
+      expect(
+        await platformRepository.restoreInstitution!({
+          actorUserId: owner.id,
+          institutionId: instA.id,
+          reason: 'Containment verified',
+          now,
+        }),
+      ).toEqual({ ok: true, status: 'restricted' });
+
+      // 3. SupportAccessContext immutability, case/recipient/institution/expiry/revocation/write approval
+      const { grantId } = await platformRepository.requestSupportAccessGrant!({
+        institutionId: instA.id,
+        requestedByUserId: adminId,
+        recipientUserId: adminId,
+        supportCaseId: `CASE-D6-${suffix}`,
+        purpose: 'Investigate attendance discrepancy',
+        resources: [{ resourceType: 'attendance_session', resourceId: 'att-1' }],
+      });
+      await platformRepository.approveSupportAccessGrant!({
+        grantId,
+        approvedByOwnerUserId: owner.id,
+        durationMinutes: 60,
+        now,
+      });
+
+      const ctx = await platformRepository.resolveSupportAccessContext!({
+        grantId,
+        actorUserId: adminId,
+        institutionId: instA.id,
+        supportCaseId: `CASE-D6-${suffix}`,
+        resourceType: 'attendance_session',
+        resourceId: 'att-1',
+        now,
+      });
+      expect(ctx).toBeDefined();
+      expect(Object.isFrozen(ctx)).toBe(true);
+
+      // Fails closed on missing/empty case, wrong case, wrong recipient, wrong institution, and expiry
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: '',
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          now,
+        }),
+      ).toBeUndefined();
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: 'WRONG-CASE',
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          now,
+        }),
+      ).toBeUndefined();
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: schoolUser.id,
+          institutionId: instA.id,
+          supportCaseId: `CASE-D6-${suffix}`,
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          now,
+        }),
+      ).toBeUndefined();
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminId,
+          institutionId: instB.id,
+          supportCaseId: `CASE-D6-${suffix}`,
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          now,
+        }),
+      ).toBeUndefined();
+      expect(
+        await platformRepository.resolveSupportAccessContext!({
+          grantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-D6-${suffix}`,
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          now: new Date(now.getTime() + 61 * 60_000),
+        }),
+      ).toBeUndefined();
+
+      // Approve write rejects recipient mismatch and out-of-scope resource
+      expect(
+        await platformRepository.approveSupportWriteAction!({
+          grantId,
+          institutionId: instA.id,
+          resourceType: 'attendance_session',
+          resourceId: 'att-1',
+          actionCode: 'attendance.reopen',
+          requestedByUserId: schoolUser.id,
+          approvedByOwnerUserId: owner.id,
+          requestReason: 'Mismatch recipient',
+          decisionReason: 'Should fail',
+          now,
+        }),
+      ).toBeUndefined();
+
+      // Runtime support-enabled service boundary: read attendance_session & write institution_settings
+      const {
+        academicSessions: acSessionsTable,
+        attendanceSessions: attSessionsTable,
+        classOfferings: classOffTable,
+        institutionSettings: instSettingsTable,
+        schoolClasses: schoolClassesTable,
+      } = await import('../src/db/schema.js');
+      await db.insert(instSettingsTable).values({ institutionId: instA.id });
+      const [sessRow] = await db
+        .insert(acSessionsTable)
+        .values({
+          institutionId: instA.id,
+          name: `AY-D6-${suffix}`,
+          startsOn: '2026-04-01',
+          endsOn: '2027-03-31',
+          status: 'active',
+        })
+        .returning({ id: acSessionsTable.id });
+      const [clsRow] = await db
+        .insert(schoolClassesTable)
+        .values({ institutionId: instA.id, name: `D6 Class ${suffix}`, sortOrder: 1 })
+        .returning({ id: schoolClassesTable.id });
+      const [offRow] = await db
+        .insert(classOffTable)
+        .values({
+          institutionId: instA.id,
+          schoolClassId: clsRow.id,
+          academicSessionId: sessRow.id,
+          sectionsEnabled: false,
+        })
+        .returning({ id: classOffTable.id });
+      const [attRow] = await db
+        .insert(attSessionsTable)
+        .values({
+          institutionId: instA.id,
+          classOfferingId: offRow.id,
+          schoolClassId: clsRow.id,
+          academicSessionId: sessRow.id,
+          sectionsEnabled: false,
+          attendanceDate: '2026-04-15',
+          status: 'draft',
+        })
+        .returning({ id: attSessionsTable.id });
+      await db
+        .update(attSessionsTable)
+        .set({
+          status: 'submitted',
+          submittedByUserId: schoolUser.id,
+          submittedAt: now,
+        })
+        .where(eq(attSessionsTable.id, attRow.id));
+
+      const { grantId: svcGrantId } = await platformRepository.requestSupportAccessGrant!({
+        institutionId: instA.id,
+        requestedByUserId: adminId,
+        recipientUserId: adminId,
+        supportCaseId: `CASE-SVC-${suffix}`,
+        purpose: 'Support read attendance session and patch institution settings',
+        resources: [
+          { resourceType: 'attendance_session', resourceId: attRow.id },
+          { resourceType: 'institution_settings', resourceId: instA.id },
+        ],
+      });
+      await platformRepository.approveSupportAccessGrant!({
+        grantId: svcGrantId,
+        approvedByOwnerUserId: owner.id,
+        durationMinutes: 30,
+        now,
+      });
+
+      // Service denies wrong case and unapproved write
+      expect(
+        await platformRepository.readAttendanceSessionWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: 'WRONG-CASE',
+          sessionId: attRow.id,
+          requestId: `req-${suffix}-1`,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'support_access_denied' });
+      expect(
+        await platformRepository.updateInstitutionSettingsWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          excusedEnabled: true,
+          reason: 'Unapproved write attempt',
+          requestId: `req-${suffix}-2`,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'write_approval_required' });
+
+      // Valid support read succeeds and propagates server requestId into SupportAccessContext & audit
+      const readOk = await platformRepository.readAttendanceSessionWithSupportContext!({
+        grantId: svcGrantId,
+        actorUserId: adminId,
+        institutionId: instA.id,
+        supportCaseId: `CASE-SVC-${suffix}`,
+        sessionId: attRow.id,
+        requestId: `req-${suffix}-3`,
+        now,
+      });
+      expect(readOk.ok).toBe(true);
+      if (readOk.ok) {
+        expect(readOk.supportContext.requestId).toBe(`req-${suffix}-3`);
+        expect(Object.isFrozen(readOk.supportContext)).toBe(true);
+      }
+
+      // Owner approves write -> service atomically consumes approval, propagates requestId, and updates settings; replay denied
+      await platformRepository.approveSupportWriteAction!({
+        grantId: svcGrantId,
+        institutionId: instA.id,
+        resourceType: 'institution_settings',
+        resourceId: instA.id,
+        actionCode: 'institution.settings.support_patch',
+        requestedByUserId: adminId,
+        approvedByOwnerUserId: owner.id,
+        requestReason: 'Enable excused status for school',
+        decisionReason: 'Approved one-time settings patch',
+        now,
+      });
+      const writeOk = await platformRepository.updateInstitutionSettingsWithSupportContext!({
+        grantId: svcGrantId,
+        actorUserId: adminId,
+        institutionId: instA.id,
+        supportCaseId: `CASE-SVC-${suffix}`,
+        excusedEnabled: true,
+        reason: 'Approved support settings patch',
+        requestId: `req-${suffix}-4`,
+        now,
+      });
+      expect(writeOk.ok).toBe(true);
+      if (writeOk.ok) {
+        expect(writeOk.supportContext.requestId).toBe(`req-${suffix}-4`);
+        expect(Object.isFrozen(writeOk.supportContext)).toBe(true);
+      }
+      const { auditEvents: instAuditTable, platformAuditEvents: platAuditTable } =
+        await import('../src/db/schema.js');
+      const svcAuditRows = await db
+        .select({
+          action: platAuditTable.action,
+          institutionId: platAuditTable.institutionId,
+          supportAccessGrantId: platAuditTable.supportAccessGrantId,
+          metadata: platAuditTable.metadata,
+        })
+        .from(platAuditTable)
+        .where(eq(platAuditTable.supportAccessGrantId, svcGrantId));
+      expect(
+        svcAuditRows.some(
+          (r) =>
+            r.action === 'platform.support_read.attendance_session' &&
+            r.institutionId === instA.id &&
+            r.supportAccessGrantId === svcGrantId &&
+            (r.metadata as { requestId?: string }).requestId === `req-${suffix}-3`,
+        ),
+      ).toBe(true);
+      expect(
+        svcAuditRows.some(
+          (r) =>
+            r.action === 'platform.support_write.institution_settings' &&
+            r.institutionId === instA.id &&
+            r.supportAccessGrantId === svcGrantId &&
+            (r.metadata as { requestId?: string }).requestId === `req-${suffix}-4`,
+        ),
+      ).toBe(true);
+
+      const instAuditRows = await db
+        .select({
+          actorUserId: instAuditTable.actorUserId,
+          institutionId: instAuditTable.institutionId,
+          action: instAuditTable.action,
+          metadata: instAuditTable.metadata,
+        })
+        .from(instAuditTable)
+        .where(eq(instAuditTable.institutionId, instA.id));
+      const supportPatchAudit = instAuditRows.find(
+        (r) =>
+          r.action === 'institution.settings.support_patch' &&
+          (r.metadata as { requestId?: string }).requestId === `req-${suffix}-4`,
+      );
+      expect(supportPatchAudit).toBeDefined();
+      expect(supportPatchAudit?.actorUserId).toBeNull();
+      expect(
+        (supportPatchAudit?.metadata as { supportActorUserId?: string }).supportActorUserId,
+      ).toBe(adminId);
+      expect(
+        (supportPatchAudit?.metadata as { supportAccessGrantId?: string }).supportAccessGrantId,
+      ).toBe(svcGrantId);
+
+      // Generated requestId fallback when requestId is omitted/empty: identical in context & both audit tables
+      await platformRepository.approveSupportWriteAction!({
+        grantId: svcGrantId,
+        institutionId: instA.id,
+        resourceType: 'institution_settings',
+        resourceId: instA.id,
+        actionCode: 'institution.settings.support_patch',
+        requestedByUserId: adminId,
+        approvedByOwnerUserId: owner.id,
+        requestReason: 'Verify generated requestId propagation',
+        decisionReason: 'Approved generated requestId test',
+        now,
+      });
+      const generatedReqWrite =
+        await platformRepository.updateInstitutionSettingsWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          excusedEnabled: false,
+          reason: 'Write without caller requestId',
+          requestId: '',
+          now,
+        });
+      expect(generatedReqWrite.ok).toBe(true);
+      if (generatedReqWrite.ok) {
+        const genId = generatedReqWrite.supportContext.requestId;
+        expect(genId).toMatch(/^[0-9a-f-]{36}$/i);
+        const [genInstAudit] = await db
+          .select({ metadata: instAuditTable.metadata })
+          .from(instAuditTable)
+          .where(eq(instAuditTable.institutionId, instA.id))
+          .then((rows) =>
+            rows.filter((r) => (r.metadata as { requestId?: string }).requestId === genId),
+          );
+        const [genPlatAudit] = await db
+          .select({ metadata: platAuditTable.metadata })
+          .from(platAuditTable)
+          .where(eq(platAuditTable.supportAccessGrantId, svcGrantId))
+          .then((rows) =>
+            rows.filter((r) => (r.metadata as { requestId?: string }).requestId === genId),
+          );
+        expect((genInstAudit?.metadata as { requestId?: string } | undefined)?.requestId).toBe(
+          genId,
+        );
+        expect((genPlatAudit?.metadata as { requestId?: string } | undefined)?.requestId).toBe(
+          genId,
+        );
+      }
+      expect(
+        await platformRepository.updateInstitutionSettingsWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          excusedEnabled: false,
+          reason: 'Replay write attempt',
+          requestId: `req-${suffix}-5`,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'write_approval_required' });
+
+      // Grant-revocation / read & write race: revoked grant cannot complete read or write
+      await platformRepository.approveSupportWriteAction!({
+        grantId: svcGrantId,
+        institutionId: instA.id,
+        resourceType: 'institution_settings',
+        resourceId: instA.id,
+        actionCode: 'institution.settings.support_patch',
+        requestedByUserId: adminId,
+        approvedByOwnerUserId: owner.id,
+        requestReason: 'Prepare write before revocation race',
+        decisionReason: 'Approved before revocation',
+        now,
+      });
+      await Promise.all([
+        platformRepository.revokeSupportAccessGrant!({
+          grantId: svcGrantId,
+          revokedByUserId: owner.id,
+          reason: 'Revoked during read/write race',
+          now,
+        }),
+        platformRepository.readAttendanceSessionWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          sessionId: attRow.id,
+          requestId: `req-${suffix}-6a`,
+          now,
+        }),
+        platformRepository.updateInstitutionSettingsWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          excusedEnabled: false,
+          reason: 'Concurrent write during revocation',
+          requestId: `req-${suffix}-6b`,
+          now,
+        }),
+      ]);
+      expect(
+        await platformRepository.readAttendanceSessionWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          sessionId: attRow.id,
+          requestId: `req-${suffix}-7a`,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'support_access_denied' });
+      expect(
+        await platformRepository.updateInstitutionSettingsWithSupportContext!({
+          grantId: svcGrantId,
+          actorUserId: adminId,
+          institutionId: instA.id,
+          supportCaseId: `CASE-SVC-${suffix}`,
+          excusedEnabled: false,
+          reason: 'Post-revocation write must fail closed',
+          requestId: `req-${suffix}-7b`,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'support_access_denied' });
+
+      // 4. Migration approval is single-use and concurrent execution allows exactly 1 winner
+      const migApproval = await platformRepository.approveProductionMigration!({
+        actorUserId: owner.id,
+        migrationName: `0030_d6_${suffix}.sql`,
+        checksum: 'sha256-d6-checksum',
+        now,
+      });
+      const [m1, m2] = await Promise.all([
+        platformRepository.executeProductionMigration!({
+          actorUserId: adminId,
+          approvalEventId: migApproval.approvalEventId,
+          migrationName: `0030_d6_${suffix}.sql`,
+          checksum: 'sha256-d6-checksum',
+          now,
+        }),
+        platformRepository.executeProductionMigration!({
+          actorUserId: adminId,
+          approvalEventId: migApproval.approvalEventId,
+          migrationName: `0030_d6_${suffix}.sql`,
+          checksum: 'sha256-d6-checksum',
+          now,
+        }),
+      ]);
+      expect([m1.ok, m2.ok].filter(Boolean)).toHaveLength(1);
+      const failedMig = m1.ok ? m2 : m1;
+      expect(failedMig).toEqual({ ok: false, reason: 'already_executed' });
+    } finally {
+      try {
+        await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instA.id));
+        await db
+          .delete(institutionMemberships)
+          .where(eq(institutionMemberships.institutionId, instA.id));
+        await db.delete(institutions).where(eq(institutions.id, instA.id));
+        await db.delete(institutions).where(eq(institutions.id, instB.id));
+      } catch {
+        // Append-only audit triggers preserve historical rows
+      }
+    }
+  });
+});
+
+describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation Matrix', () => {
+  it('enforces full HTTP + PostgreSQL two-tenant isolation, selector-tampering defence, revoked/suspended context fail-closed, and composite FK constraints', async () => {
+    const request = (await import('supertest')).default;
+    const { and, eq } = await import('drizzle-orm');
+    const { createServer } = await import('../src/config/server.js');
+    const { seedPermissions } = await import('../src/db/seeds/permissions.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { signAccessToken } = await import('../src/modules/auth/jwt.js');
+    const { importsRepository } = await import('../src/modules/imports/repository.js');
+    const { attendanceRepository } = await import('../src/modules/attendance/repository.js');
+    const { institutionsRepository } = await import('../src/modules/institutions/repository.js');
+    const {
+      academicSessions,
+      attendanceRecords,
+      attendanceSessions,
+      auditEvents,
+      classOfferings,
+      feeCategories,
+      feeRecords,
+      financialEvents,
+      financialLedgerEntries,
+      financialPeriods,
+      guardianContacts,
+      guardianRelationships,
+      importBatches,
+      importRows,
+      institutionInvitations,
+      emailDeliveryOutbox,
+      institutionMemberships,
+      institutionPaymentMethods,
+      institutionSettings,
+      institutions,
+      membershipRoles,
+      schoolClasses,
+      sectionOfferings,
+      sections,
+      sessions,
+      staff,
+      studentEnrollments,
+      studentPlacements,
+      students,
+      teacherAssignments,
+      users,
+    } = await import('../src/db/schema.js');
+
+    await seedPermissions();
+    const app = createServer(async () => undefined);
+    const suffix = Date.now();
+    const now = new Date();
+    const csrf = `d7-csrf-${suffix}`;
+
+    const [ownerA] = await db
+      .insert(users)
+      .values({
+        email: `d7-a-${suffix}@schoovanta.test`,
+        fullName: 'Owner A',
+        passwordHash: await hashPassword('OwnerA-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [ownerB] = await db
+      .insert(users)
+      .values({
+        email: `d7-b-${suffix}@schoovanta.test`,
+        fullName: 'Owner B',
+        passwordHash: await hashPassword('OwnerB-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [principalA] = await db
+      .insert(users)
+      .values({
+        email: `d7-pa-${suffix}@schoovanta.test`,
+        fullName: 'Principal A',
+        passwordHash: await hashPassword('PrincipalA-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `D7 School A ${suffix}`, slug: `d7-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `D7 School B ${suffix}`, slug: `d7-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+
+    await db
+      .insert(institutionSettings)
+      .values([{ institutionId: instA.id }, { institutionId: instB.id }]);
+
+    const [memA] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instA.id, userId: ownerA.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+    const [memB] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instB.id, userId: ownerB.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+    const [memPrincipalA] = await db
+      .insert(institutionMemberships)
+      .values({ institutionId: instA.id, userId: principalA.id, status: 'active' })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values([
+      { institutionId: instA.id, membershipId: memA.id, role: 'school_owner' },
+      { institutionId: instA.id, membershipId: memPrincipalA.id, role: 'principal' },
+      { institutionId: instB.id, membershipId: memB.id, role: 'school_owner' },
+    ]);
+
+    const [sessA] = await db
+      .insert(sessions)
+      .values({
+        userId: ownerA.id,
+        activeInstitutionId: instA.id,
+        tokenHash: `d7-tok-a-${suffix}`,
+        expiresAt: new Date(now.getTime() + 3600_000),
+      })
+      .returning({ id: sessions.id });
+    const [sessB] = await db
+      .insert(sessions)
+      .values({
+        userId: ownerB.id,
+        activeInstitutionId: instB.id,
+        tokenHash: `d7-tok-b-${suffix}`,
+        expiresAt: new Date(now.getTime() + 3600_000),
+      })
+      .returning({ id: sessions.id });
+    const [unboundSessA] = await db
+      .insert(sessions)
+      .values({
+        userId: ownerA.id,
+        activeInstitutionId: null,
+        tokenHash: `d7-tok-u-${suffix}`,
+        expiresAt: new Date(now.getTime() + 3600_000),
+      })
+      .returning({ id: sessions.id });
+    const [sessPrincipalA] = await db
+      .insert(sessions)
+      .values({
+        userId: principalA.id,
+        activeInstitutionId: instA.id,
+        tokenHash: `d7-tok-pa-${suffix}`,
+        expiresAt: new Date(now.getTime() + 3600_000),
+      })
+      .returning({ id: sessions.id });
+    const [expiredSessA] = await db
+      .insert(sessions)
+      .values({
+        userId: ownerA.id,
+        activeInstitutionId: instA.id,
+        tokenHash: `d7-tok-exp-${suffix}`,
+        expiresAt: new Date(now.getTime() - 60_000),
+      })
+      .returning({ id: sessions.id });
+
+    const cookieA = `schoovanta_access=${signAccessToken(ownerA.id, sessA.id)}; schoovanta_csrf=${csrf}`;
+    const cookiePrincipalA = `schoovanta_access=${signAccessToken(principalA.id, sessPrincipalA.id)}; schoovanta_csrf=${csrf}`;
+    const expiredCookieA = `schoovanta_access=${signAccessToken(ownerA.id, expiredSessA.id)}; schoovanta_csrf=${csrf}`;
+    const cookieB = `schoovanta_access=${signAccessToken(ownerB.id, sessB.id)}; schoovanta_csrf=${csrf}`;
+    const unboundCookieA = `schoovanta_access=${signAccessToken(ownerA.id, unboundSessA.id)}; schoovanta_csrf=${csrf}`;
+
+    const [ayA] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: instA.id,
+        name: `AY-A-${suffix}`,
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+        status: 'active',
+      })
+      .returning({ id: academicSessions.id });
+    const [ayB] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: instB.id,
+        name: `AY-B-${suffix}`,
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+        status: 'active',
+      })
+      .returning({ id: academicSessions.id });
+
+    const [clsA] = await db
+      .insert(schoolClasses)
+      .values({ institutionId: instA.id, name: `Class A ${suffix}`, sortOrder: 1 })
+      .returning({ id: schoolClasses.id });
+    const [clsB] = await db
+      .insert(schoolClasses)
+      .values({ institutionId: instB.id, name: `Class B Secret ${suffix}`, sortOrder: 1 })
+      .returning({ id: schoolClasses.id });
+
+    const [offA] = await db
+      .insert(classOfferings)
+      .values({
+        institutionId: instA.id,
+        schoolClassId: clsA.id,
+        academicSessionId: ayA.id,
+        sectionsEnabled: true,
+      })
+      .returning({ id: classOfferings.id });
+    const [offB] = await db
+      .insert(classOfferings)
+      .values({
+        institutionId: instB.id,
+        schoolClassId: clsB.id,
+        academicSessionId: ayB.id,
+        sectionsEnabled: true,
+      })
+      .returning({ id: classOfferings.id });
+
+    const [secB] = await db
+      .insert(sections)
+      .values({ institutionId: instB.id, schoolClassId: clsB.id, code: 'B1' })
+      .returning({ id: sections.id });
+    const [secOffB] = await db
+      .insert(sectionOfferings)
+      .values({
+        institutionId: instB.id,
+        classOfferingId: offB.id,
+        sectionId: secB.id,
+        schoolClassId: clsB.id,
+        academicSessionId: ayB.id,
+        sectionsEnabled: true,
+        label: 'B-Secret',
+      })
+      .returning({ id: sectionOfferings.id });
+
+    const [stuA] = await db
+      .insert(students)
+      .values({
+        institutionId: instA.id,
+        admissionNumber: `ADM-A-${suffix}`,
+        fullName: 'Student Alpha',
+        admissionDate: '2026-04-01',
+      })
+      .returning({ id: students.id });
+    const [stuB] = await db
+      .insert(students)
+      .values({
+        institutionId: instB.id,
+        admissionNumber: `ADM-B-${suffix}`,
+        fullName: 'Student Bravo Secret',
+        admissionDate: '2026-04-01',
+      })
+      .returning({ id: students.id });
+
+    const [staffB] = await db
+      .insert(staff)
+      .values({
+        institutionId: instB.id,
+        userId: ownerB.id,
+        fullName: 'Teacher Bravo Secret',
+        designation: 'Teacher',
+      })
+      .returning({ id: staff.id });
+    const [assignB] = await db
+      .insert(teacherAssignments)
+      .values({
+        institutionId: instB.id,
+        staffId: staffB.id,
+        classOfferingId: offB.id,
+        sectionOfferingId: secOffB.id,
+        sectionsEnabled: true,
+        startsOn: '2026-04-01',
+        createdByUserId: ownerB.id,
+      })
+      .returning({ id: teacherAssignments.id });
+
+    const [guardB] = await db
+      .insert(guardianContacts)
+      .values({
+        institutionId: instB.id,
+        fullName: 'Parent Bravo Secret',
+        phone: '9876543210',
+      })
+      .returning({ id: guardianContacts.id });
+    await db.insert(guardianRelationships).values({
+      institutionId: instB.id,
+      studentId: stuB.id,
+      guardianContactId: guardB.id,
+      relationship: 'mother',
+      isPrimary: true,
+    });
+
+    const [enrB] = await db
+      .insert(studentEnrollments)
+      .values({
+        institutionId: instB.id,
+        studentId: stuB.id,
+        classOfferingId: offB.id,
+        schoolClassId: clsB.id,
+        academicSessionId: ayB.id,
+        startsOn: '2026-04-01',
+      })
+      .returning({ id: studentEnrollments.id });
+    const [plcB] = await db
+      .insert(studentPlacements)
+      .values({
+        institutionId: instB.id,
+        studentEnrollmentId: enrB.id,
+        studentId: stuB.id,
+        classOfferingId: offB.id,
+        schoolClassId: clsB.id,
+        academicSessionId: ayB.id,
+        sectionOfferingId: secOffB.id,
+        sectionsEnabled: true,
+        startsOn: '2026-04-01',
+      })
+      .returning({ id: studentPlacements.id });
+
+    const [attB] = await db
+      .insert(attendanceSessions)
+      .values({
+        institutionId: instB.id,
+        classOfferingId: offB.id,
+        sectionOfferingId: secOffB.id,
+        schoolClassId: clsB.id,
+        academicSessionId: ayB.id,
+        sectionsEnabled: true,
+        attendanceDate: '2026-04-10',
+        status: 'draft',
+      })
+      .returning({ id: attendanceSessions.id });
+    const [attRecB] = await db
+      .insert(attendanceRecords)
+      .values({
+        institutionId: instB.id,
+        attendanceSessionId: attB.id,
+        studentPlacementId: plcB.id,
+        studentId: stuB.id,
+        classOfferingId: offB.id,
+        academicSessionId: ayB.id,
+        sectionOfferingId: secOffB.id,
+        status: 'present',
+        isLate: false,
+        markedByUserId: ownerB.id,
+      })
+      .returning({ id: attendanceRecords.id });
+
+    const [batchB] = await db
+      .insert(importBatches)
+      .values({
+        institutionId: instB.id,
+        academicSessionId: ayB.id,
+        uploadedByUserId: ownerB.id,
+        totalRows: 1,
+      })
+      .returning({ id: importBatches.id });
+    await db.insert(importRows).values({
+      institutionId: instB.id,
+      importBatchId: batchB.id,
+      rowNumber: 1,
+      rawData: { fullName: 'Secret Import Student' },
+    });
+
+    await db
+      .insert(feeCategories)
+      .values({ institutionId: instA.id, code: `CATA-${suffix}`, name: 'Inst A Fee' });
+    const [catB] = await db
+      .insert(feeCategories)
+      .values({ institutionId: instB.id, code: `CATB-${suffix}`, name: 'Secret B Fee' })
+      .returning({ id: feeCategories.id });
+    const [methodB] = await db
+      .insert(institutionPaymentMethods)
+      .values({ institutionId: instB.id, code: `CASHB-${suffix}`, name: 'Cash' })
+      .returning({ id: institutionPaymentMethods.id });
+    const [periodB] = await db
+      .insert(financialPeriods)
+      .values({
+        institutionId: instB.id,
+        code: 'FY-B',
+        name: 'FY B',
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+        status: 'open',
+      })
+      .returning({ id: financialPeriods.id });
+    const chargeBId = crypto.randomUUID();
+    await db.transaction(async (tx) => {
+      const [evtB] = await tx
+        .insert(financialEvents)
+        .values({
+          institutionId: instB.id,
+          studentId: stuB.id,
+          academicSessionId: ayB.id,
+          financialPeriodId: periodB.id,
+          eventType: 'charge_posted',
+          amountPaise: 5_000,
+          effectiveDate: '2026-04-01',
+          sourceResourceType: 'fee_record',
+          sourceResourceId: chargeBId,
+          actorUserId: ownerB.id,
+          idempotencyKey: `d7-evt-b-${suffix}`,
+        })
+        .returning({ id: financialEvents.id });
+      await tx.insert(financialLedgerEntries).values({
+        institutionId: instB.id,
+        studentId: stuB.id,
+        academicSessionId: ayB.id,
+        financialEventId: evtB.id,
+        effectiveDate: '2026-04-01',
+        currency: 'INR',
+        amountPaise: 5_000,
+        direction: 'debit',
+        actorUserId: ownerB.id,
+      });
+      await tx.insert(feeRecords).values({
+        id: chargeBId,
+        institutionId: instB.id,
+        studentId: stuB.id,
+        academicSessionId: ayB.id,
+        financialEventId: evtB.id,
+        feeCategoryId: catB.id,
+        title: 'Secret Tuition B',
+        amountPaise: 5_000,
+        status: 'due',
+      });
+    });
+
+    let staffInvitationId: string | undefined;
+    try {
+      const origin = 'http://localhost:3000';
+      const mutHeaders = { Origin: origin, 'x-csrf-token': csrf };
+
+      // Day 7 creation-route tenant binding: the authenticated session, not a forged selector,
+      // determines the institution written by both academic-session and class creation.
+      const createAcademicSessionA = await request(app)
+        .post('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instB.slug)
+        .send({
+          name: `HTTP Tenant A AY ${suffix}`,
+          startsOn: '2027-04-01',
+          endsOn: '2028-03-31',
+        });
+      expect(createAcademicSessionA.status).toBe(201);
+      expect(createAcademicSessionA.body.data.id).toBeTruthy();
+      const createdAcademicSessionId = createAcademicSessionA.body.data.id as string;
+      const [createdAcademicSessionRow] = await db
+        .select({ institutionId: academicSessions.institutionId })
+        .from(academicSessions)
+        .where(eq(academicSessions.id, createdAcademicSessionId));
+      expect(createdAcademicSessionRow.institutionId).toBe(instA.id);
+      expect(
+        await db
+          .select({ id: academicSessions.id })
+          .from(academicSessions)
+          .where(
+            and(
+              eq(academicSessions.id, createdAcademicSessionId),
+              eq(academicSessions.institutionId, instB.id),
+            ),
+          ),
+      ).toHaveLength(0);
+      const academicSessionsBAfterCreate = await request(app)
+        .get('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieB);
+      expect(academicSessionsBAfterCreate.status).toBe(200);
+      expect(
+        academicSessionsBAfterCreate.body.data.map((row: { id: string }) => row.id),
+      ).not.toContain(createdAcademicSessionId);
+      const academicSessionsAAfterCreate = await request(app)
+        .get('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieA);
+      expect(academicSessionsAAfterCreate.body.data.map((row: { id: string }) => row.id)).toContain(
+        createdAcademicSessionId,
+      );
+
+      const createClassA = await request(app)
+        .post('/api/v1/school/classes')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instB.slug)
+        .send({ name: `HTTP Tenant A Class ${suffix}`, sortOrder: 20 });
+      expect(createClassA.status).toBe(201);
+      expect(createClassA.body.data.id).toBeTruthy();
+      const createdClassId = createClassA.body.data.id as string;
+      const [createdClassRow] = await db
+        .select({ institutionId: schoolClasses.institutionId })
+        .from(schoolClasses)
+        .where(eq(schoolClasses.id, createdClassId));
+      expect(createdClassRow.institutionId).toBe(instA.id);
+      expect(
+        await db
+          .select({ id: schoolClasses.id })
+          .from(schoolClasses)
+          .where(
+            and(eq(schoolClasses.id, createdClassId), eq(schoolClasses.institutionId, instB.id)),
+          ),
+      ).toHaveLength(0);
+      const classesBAfterCreate = await request(app)
+        .get('/api/v1/school/classes')
+        .set('Cookie', cookieB);
+      expect(classesBAfterCreate.status).toBe(200);
+      expect(classesBAfterCreate.body.data.map((row: { id: string }) => row.id)).not.toContain(
+        createdClassId,
+      );
+      const classesAAfterCreate = await request(app)
+        .get('/api/v1/school/classes')
+        .set('Cookie', cookieA);
+      expect(classesAAfterCreate.body.data.map((row: { id: string }) => row.id)).toContain(
+        createdClassId,
+      );
+
+      // Staff invitation creation is tenant-bound too. The outbox is joined through its invitation,
+      // while the audit event carries the institution scope directly.
+      const createStaffInvitationA = await request(app)
+        .post('/api/v1/people/invitations')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instB.slug)
+        .send({ invitedEmail: `d7-invite-${suffix}@schoovanta.test`, intendedRole: 'teacher' });
+      expect(createStaffInvitationA.status).toBe(201);
+      staffInvitationId = createStaffInvitationA.body.data.invitationId as string;
+      expect(staffInvitationId).toBeTruthy();
+      const [createdInvitationRow] = await db
+        .select({ institutionId: institutionInvitations.institutionId })
+        .from(institutionInvitations)
+        .where(eq(institutionInvitations.id, staffInvitationId));
+      expect(createdInvitationRow.institutionId).toBe(instA.id);
+      expect(
+        await db
+          .select({ id: institutionInvitations.id })
+          .from(institutionInvitations)
+          .where(
+            and(
+              eq(institutionInvitations.id, staffInvitationId),
+              eq(institutionInvitations.institutionId, instB.id),
+            ),
+          ),
+      ).toHaveLength(0);
+      const [outboxRow] = await db
+        .select({ invitationId: emailDeliveryOutbox.invitationId })
+        .from(emailDeliveryOutbox)
+        .where(eq(emailDeliveryOutbox.invitationId, staffInvitationId));
+      expect(outboxRow.invitationId).toBe(staffInvitationId);
+      const invitationAuditA = await db
+        .select({ institutionId: auditEvents.institutionId, resourceId: auditEvents.resourceId })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.institutionId, instA.id),
+            eq(auditEvents.action, 'people.staff.invited'),
+            eq(auditEvents.resourceId, staffInvitationId),
+          ),
+        );
+      expect(invitationAuditA).toHaveLength(1);
+      expect(
+        await db
+          .select({ id: auditEvents.id })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.institutionId, instB.id),
+              eq(auditEvents.action, 'people.staff.invited'),
+              eq(auditEvents.resourceId, staffInvitationId),
+            ),
+          ),
+      ).toHaveLength(0);
+      // A. Positive access
+      const ownStudentsA = await request(app).get('/api/v1/people/students').set('Cookie', cookieA);
+      expect(ownStudentsA.status).toBe(200);
+      expect(ownStudentsA.body.data.map((s: { id: string }) => s.id)).toEqual([stuA.id]);
+
+      const ownFeeB = await request(app)
+        .get(`/api/v1/fees/students/${stuB.id}`)
+        .set('Cookie', cookieB);
+      expect(ownFeeB.status).toBe(200);
+      expect(ownFeeB.body.data).toHaveLength(1);
+
+      // B. Cross-tenant reads & aggregates (Owner A -> Inst B)
+      expect(
+        (await request(app).get(`/api/v1/people/students/${stuB.id}`).set('Cookie', cookieA))
+          .status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .get(`/api/v1/people/students/${stuB.id}/guardians`)
+            .set('Cookie', cookieA)
+        ).status,
+      ).toBe(404);
+      expect(
+        (await request(app).get('/api/v1/people/staff').set('Cookie', cookieA)).body.data,
+      ).toHaveLength(0);
+      expect(
+        (await request(app).get('/api/v1/school/sections').set('Cookie', cookieA)).body.data,
+      ).toHaveLength(0);
+      expect(
+        (await request(app).get(`/api/v1/attendance/sessions/${attB.id}`).set('Cookie', cookieA))
+          .status,
+      ).toBe(404);
+      expect(
+        (await request(app).get(`/api/v1/fees/students/${stuB.id}`).set('Cookie', cookieA)).body
+          .data,
+      ).toHaveLength(0);
+      const summaryA = await request(app).get('/api/v1/fees/summary').set('Cookie', cookieA);
+      expect(summaryA.status).toBe(200);
+      expect(summaryA.body.data).toEqual({
+        totalChargedPaise: 0,
+        totalCollectedPaise: 0,
+        outstandingPaise: 0,
+      });
+
+      // C. Cross-tenant writes & ID substitution (Owner A -> Inst B)
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/classes/${clsB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ name: 'Hacked B' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/classes/${clsB.id}/deactivate`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({})
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/people/students/${stuB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ fullName: 'Hacked Student' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/people/students/${stuB.id}/archive`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ effectiveDate: '2026-04-15' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/people/staff/${staffB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ fullName: 'Hacked Staff' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/fees/payments`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              feeRecordId: chargeBId,
+              studentId: stuB.id,
+              academicSessionId: ayB.id,
+              paymentMethodId: methodB.id,
+              amountPaise: 1_000,
+              paidOn: '2026-04-10',
+              idempotencyKey: `cross-pay-${suffix}`,
+            })
+        ).status,
+      ).toBe(404);
+
+      // Verify Inst B records remain untouched
+      const [stuBAfter] = await db
+        .select({ fullName: students.fullName })
+        .from(students)
+        .where(eq(students.id, stuB.id));
+      expect(stuBAfter.fullName).toBe('Student Bravo Secret');
+
+      // C2. Import routes are deliberately fail-closed at the HTTP permission gate until
+      // student.import / student.import.approve are defined and granted by an approved policy.
+      // These 403s are authorization denials, not HTTP tenant-isolation proofs; repository
+      // isolation is verified separately against PostgreSQL below.
+      const stageImportDenied = await request(app)
+        .post('/api/v1/imports/batches')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({});
+      expect(stageImportDenied.status).toBe(403);
+      expect(
+        (await request(app).get(`/api/v1/imports/batches/${batchB.id}`).set('Cookie', cookieA))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/imports/batches/${batchB.id}/approve`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({})
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/imports/batches/${batchB.id}/commit`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({})
+        ).status,
+      ).toBe(403);
+      expect(await importsRepository.getBatch(instA.id, batchB.id)).toBeUndefined();
+      expect(
+        await importsRepository.approveBatch({
+          institutionId: instA.id,
+          batchId: batchB.id,
+          actorUserId: ownerA.id,
+          now,
+        }),
+      ).toBe('not_found');
+      expect(
+        await importsRepository.commitBatch({
+          institutionId: instA.id,
+          batchId: batchB.id,
+          actorUserId: ownerA.id,
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'not_found' });
+
+      // C3. Cross-tenant attendance repository isolation (HTTP authorized mutations via Principal A are tested in C4b -> 404)
+      const crossAttCreateRes = await request(app)
+        .post('/api/v1/attendance/sessions')
+        .set('Cookie', cookiePrincipalA)
+        .set(mutHeaders)
+        .send({
+          academicSessionId: ayB.id,
+          classOfferingId: offB.id,
+          sectionOfferingId: secOffB.id,
+          attendanceDate: '2026-04-11',
+        });
+      expect(crossAttCreateRes.status).toBe(404);
+      expect(crossAttCreateRes.body.error?.code).toBe('CLASS_OFFERING_NOT_FOUND');
+      await expect(
+        attendanceRepository.markRecords({
+          institutionId: instA.id,
+          actorUserId: ownerA.id,
+          sessionId: attB.id,
+          assignedClassOnly: false,
+          records: [{ studentPlacementId: plcB.id, status: 'absent', isLate: false }],
+        }),
+      ).rejects.toThrow();
+      await expect(
+        attendanceRepository.submitSession({
+          institutionId: instA.id,
+          actorUserId: ownerA.id,
+          sessionId: attB.id,
+          assignedClassOnly: false,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        attendanceRepository.correctRecord({
+          institutionId: instA.id,
+          actorUserId: ownerA.id,
+          recordId: attRecB.id,
+          newStatus: 'absent',
+          reason: 'Cross-tenant hijack attempt',
+          assignedClassOnly: false,
+        }),
+      ).rejects.toThrow();
+
+      // C4. Class-offering & section ID substitution (real registered routes)
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/sections/${secOffB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ label: 'Hacked-B' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/classes/${clsB.id}/archive`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({})
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/class-offerings/${offB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ sectionsEnabled: false })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/school/class-offerings')
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              schoolClassId: clsB.id,
+              academicSessionId: ayA.id,
+              sectionsEnabled: false,
+            })
+        ).status,
+      ).toBe(404);
+      const crossSecCreateRes = await request(app)
+        .post('/api/v1/school/sections')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ classOfferingId: offB.id, code: 'HACK', label: 'Hacked' });
+      expect(crossSecCreateRes.status).toBe(404);
+      expect(crossSecCreateRes.body.error?.code).toBe('CLASS_OFFERING_NOT_FOUND');
+
+      const crossStuCreateRes = await request(app)
+        .post('/api/v1/people/students')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          admissionNumber: `HACK-${suffix}`,
+          fullName: 'Injected Cross-Tenant Student',
+          admissionDate: '2026-04-01',
+          academicSessionId: ayB.id,
+          classOfferingId: offB.id,
+          placementStartsOn: '2026-04-01',
+        });
+      expect(crossStuCreateRes.status).toBe(404);
+      expect(crossStuCreateRes.body.error?.code).toBe('CLASS_OFFERING_NOT_FOUND');
+
+      // C4b. Remaining route-matrix closure across institutions, school, people, attendance, imports & fees
+      // Institutions & platform-authority boundaries
+      const mineA = await request(app).get('/api/v1/institutions/mine').set('Cookie', cookieA);
+      expect(mineA.status).toBe(200);
+      expect(mineA.body.data.workspaces.map((w: { id: string }) => w.id)).toEqual([instA.id]);
+      const onboardingA = await request(app)
+        .get('/api/v1/institutions/current/onboarding')
+        .set('Cookie', cookieA);
+      expect(onboardingA.status).toBe(403);
+      expect(onboardingA.body.error?.code).toBe('ONBOARDING_WORKSPACE_UNAVAILABLE');
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/platform/institutions')
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              name: 'Unauthorized School',
+              slug: `unauth-${suffix}`,
+              ownerEmails: [`u1-${suffix}@schoovanta.test`, `u2-${suffix}@schoovanta.test`],
+            })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/platform/institutions/${instB.id}/recovery-invitations`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ invitedEmail: `rec-${suffix}@schoovanta.test` })
+        ).status,
+      ).toBe(403);
+      // Restricted-mode lifecycle denial, not a cross-tenant isolation proof.
+      const recoveryA = await request(app)
+        .get('/api/v1/institutions/current/recovery')
+        .set('Cookie', cookieA);
+      expect(recoveryA.status).toBe(403);
+      expect(recoveryA.body.error?.code).toBe('RECOVERY_WORKSPACE_UNAVAILABLE');
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/institutions/memberships/${memB.id}/status`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ action: 'suspend', reason: 'Cross-tenant test' })
+        ).status,
+      ).toBe(403);
+      expect(
+        await institutionsRepository.updateMembershipStatus({
+          actorUserId: ownerA.id,
+          institutionId: instA.id,
+          membershipId: memB.id,
+          action: 'suspend',
+          reason: 'Cross-tenant test',
+          now,
+        }),
+      ).toEqual({ ok: false, reason: 'not_found' });
+
+      // School institution, settings, and academic sessions
+      const instARes = await request(app)
+        .get('/api/v1/school/institution')
+        .set('Cookie', cookieA)
+        .set('x-institution-slug', instB.slug);
+      expect(instARes.status).toBe(200);
+      expect(instARes.body.data.institution.id).toBe(instA.id);
+
+      // The router now uses the existing institution.update permission seeded for school_owner.
+      // A forged Tenant B selector must not redirect this mutation away from Tenant A.
+      const patchSettingsA = await request(app)
+        .patch('/api/v1/school/settings')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instB.slug)
+        .send({ attendancePolicy: { excusedEnabled: false } });
+      expect(patchSettingsA.status).toBe(200);
+      const [settingsAAfter] = await db
+        .select({ attendancePolicy: institutionSettings.attendancePolicy })
+        .from(institutionSettings)
+        .where(eq(institutionSettings.institutionId, instA.id));
+      expect(settingsAAfter.attendancePolicy).toMatchObject({ excusedEnabled: false });
+      const [settingsBAfter] = await db
+        .select({ attendancePolicy: institutionSettings.attendancePolicy })
+        .from(institutionSettings)
+        .where(eq(institutionSettings.institutionId, instB.id));
+      expect(settingsBAfter.attendancePolicy).not.toMatchObject({ excusedEnabled: false });
+
+      const ayListA = await request(app)
+        .get('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieA);
+      expect(ayListA.status).toBe(200);
+      const academicSessionIdsA = ayListA.body.data.map((s: { id: string }) => s.id);
+      expect(academicSessionIdsA).toEqual(
+        expect.arrayContaining([ayA.id, createdAcademicSessionId]),
+      );
+      expect(academicSessionIdsA).toHaveLength(2);
+
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/academic-sessions/${ayB.id}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ name: 'Hacked AY' })
+        ).status,
+      ).toBe(404);
+      for (const action of ['activate', 'deactivate', 'archive']) {
+        expect(
+          (
+            await request(app)
+              .post(`/api/v1/school/academic-sessions/${ayB.id}/${action}`)
+              .set('Cookie', cookieA)
+              .set(mutHeaders)
+              .send({})
+          ).status,
+        ).toBe(404);
+      }
+
+      // People: available-staff-users, foreign user staff creation, staff archive, teacher assignments, student filter
+      const availStaffRes = await request(app)
+        .get('/api/v1/people/available-staff-users')
+        .set('Cookie', cookieA);
+      expect(availStaffRes.status).toBe(200);
+      expect(availStaffRes.body.data.map((u: { id: string }) => u.id)).not.toContain(ownerB.id);
+
+      const crossStaffCreateRes = await request(app)
+        .post('/api/v1/people/staff')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          userId: ownerB.id,
+          fullName: 'Foreign User Staff',
+          designation: 'Teacher',
+        });
+      expect(crossStaffCreateRes.status).toBe(422);
+      expect(crossStaffCreateRes.body.error?.code).toBe('STAFF_USER_MEMBERSHIP_REQUIRED');
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/people/staff/${staffB.id}/archive`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ effectiveDate: '2026-04-15' })
+        ).status,
+      ).toBe(404);
+      const taListA = await request(app)
+        .get(`/api/v1/people/teacher-assignments?staffId=${staffB.id}`)
+        .set('Cookie', cookieA);
+      expect(taListA.status).toBe(200);
+      expect(taListA.body.data).toEqual([]);
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/people/teacher-assignments')
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              staffId: staffB.id,
+              classOfferingId: offB.id,
+              startsOn: '2026-04-01',
+            })
+        ).status,
+      ).toBe(422);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/people/teacher-assignments/${assignB.id}/end`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ endsOn: '2026-04-20' })
+        ).status,
+      ).toBe(404);
+      const stuFilterA = await request(app)
+        .get(`/api/v1/people/students?classOfferingId=${offB.id}`)
+        .set('Cookie', cookieA);
+      expect(stuFilterA.status).toBe(200);
+      expect(stuFilterA.body.data).toEqual([]);
+
+      // Attendance: read lists + permission-aware HTTP mutations via Principal A (reaches repo -> 404)
+      const attAyA = await request(app)
+        .get('/api/v1/attendance/academic-sessions')
+        .set('Cookie', cookiePrincipalA);
+      expect(attAyA.status).toBe(200);
+      expect(attAyA.body.data.map((s: { id: string }) => s.id)).toEqual([ayA.id]);
+      expect(
+        (
+          await request(app)
+            .get(`/api/v1/attendance/available-classes?academicSessionId=${ayB.id}&date=2026-04-10`)
+            .set('Cookie', cookiePrincipalA)
+        ).body.data,
+      ).toEqual([]);
+      expect(
+        (
+          await request(app)
+            .get(
+              `/api/v1/attendance/available-sections?academicSessionId=${ayB.id}&date=2026-04-10`,
+            )
+            .set('Cookie', cookiePrincipalA)
+        ).body.data,
+      ).toEqual([]);
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/attendance/sessions?date=2026-04-10')
+            .set('Cookie', cookiePrincipalA)
+        ).body.data,
+      ).toEqual([]);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/attendance/sessions/${attB.id}/records`)
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({ records: [{ studentPlacementId: plcB.id, status: 'absent', isLate: false }] })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/attendance/sessions/${attB.id}/submit`)
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({})
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/attendance/sessions/${attB.id}/reopen`)
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({ reason: 'Cross-tenant reopen attempt' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/attendance/sessions/${attB.id}/cancel`)
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({ reason: 'Cross-tenant cancel attempt' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/attendance/records/${attRecB.id}/corrections`)
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({ newStatus: 'absent', reason: 'Cross-tenant correction attempt' })
+        ).status,
+      ).toBe(404);
+
+      // Imports: stageBatch with foreign academicSessionId (403 when student.import unseeded)
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/imports/batches')
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              academicSessionId: ayB.id,
+              rows: [{ admissionNo: `IMP-${suffix}`, fullName: 'Import Hack' }],
+            })
+        ).status,
+      ).toBe(403);
+      await expect(
+        importsRepository.stageBatch({
+          institutionId: instA.id,
+          academicSessionId: ayB.id,
+          actorUserId: ownerA.id,
+          sourceChecksum: 'a'.repeat(64),
+          rows: [{ admissionNo: `IMP-${suffix}`, fullName: 'Import Hack' }],
+          now,
+        }),
+      ).rejects.toThrow();
+
+      // Fees: categories, payment-methods, cross-tenant charge creation, summary filtering
+      const feeCatsA = await request(app).get('/api/v1/fees/categories').set('Cookie', cookieA);
+      expect(feeCatsA.status).toBe(200);
+      expect(feeCatsA.body.data.map((c: { id: string }) => c.id)).not.toContain(catB.id);
+      const createCatARes = await request(app)
+        .post('/api/v1/fees/categories')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ code: `CATA2-${suffix}`, name: 'Inst A Created Fee' });
+      expect(createCatARes.status).toBe(201);
+      const feeCatsBAfter = await request(app)
+        .get('/api/v1/fees/categories')
+        .set('Cookie', cookieB);
+      expect(feeCatsBAfter.status).toBe(200);
+      expect(feeCatsBAfter.body.data.map((c: { id: string }) => c.id)).not.toContain(
+        createCatARes.body.data.id,
+      );
+
+      const feeMethodsA = await request(app)
+        .get('/api/v1/fees/payment-methods')
+        .set('Cookie', cookieA);
+      expect(feeMethodsA.status).toBe(200);
+      expect(feeMethodsA.body.data.map((m: { id: string }) => m.id)).not.toContain(methodB.id);
+      const createMethodARes = await request(app)
+        .post('/api/v1/fees/payment-methods')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ code: `PMA2-${suffix}`, name: 'Inst A UPI' });
+      expect(createMethodARes.status).toBe(201);
+      const feeMethodsBAfter = await request(app)
+        .get('/api/v1/fees/payment-methods')
+        .set('Cookie', cookieB);
+      expect(feeMethodsBAfter.status).toBe(200);
+      expect(feeMethodsBAfter.body.data.map((m: { id: string }) => m.id)).not.toContain(
+        createMethodARes.body.data.id,
+      );
+      const crossChargeAllB = await request(app)
+        .post('/api/v1/fees/charges')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          studentId: stuB.id,
+          academicSessionId: ayB.id,
+          feeCategoryId: catB.id,
+          title: 'Cross-Tenant Charge',
+          amountPaise: 1000,
+        });
+      expect(crossChargeAllB.status).not.toBe(500);
+      expect(crossChargeAllB.status).toBe(404);
+      expect(crossChargeAllB.body.error?.code).toBe('STUDENT_NOT_FOUND');
+
+      const crossChargeAyB = await request(app)
+        .post('/api/v1/fees/charges')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          studentId: stuA.id,
+          academicSessionId: ayB.id,
+          feeCategoryId: catB.id,
+          title: 'Cross-Tenant AY Charge',
+          amountPaise: 1000,
+        });
+      expect(crossChargeAyB.status).toBe(404);
+      expect(crossChargeAyB.body.error?.code).toBe('ACADEMIC_SESSION_NOT_FOUND');
+
+      const crossChargeCatB = await request(app)
+        .post('/api/v1/fees/charges')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          studentId: stuA.id,
+          academicSessionId: ayA.id,
+          feeCategoryId: catB.id,
+          title: 'Cross-Tenant Category Charge',
+          amountPaise: 1000,
+        });
+      expect(crossChargeCatB.status).toBe(404);
+      expect(crossChargeCatB.body.error?.code).toBe('FEE_CATEGORY_NOT_FOUND');
+
+      // Verify zero partial financial or audit rows were created for Inst A
+      expect(
+        await db
+          .select({ id: feeRecords.id })
+          .from(feeRecords)
+          .where(eq(feeRecords.institutionId, instA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: financialEvents.id })
+          .from(financialEvents)
+          .where(eq(financialEvents.institutionId, instA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: financialLedgerEntries.id })
+          .from(financialLedgerEntries)
+          .where(eq(financialLedgerEntries.institutionId, instA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: auditEvents.id })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.institutionId, instA.id),
+              eq(auditEvents.action, 'fees.charge.created'),
+            ),
+          ),
+      ).toHaveLength(0);
+      const feeSummaryFilteredA = await request(app)
+        .get(`/api/v1/fees/summary?academicSessionId=${ayB.id}`)
+        .set('Cookie', cookieA);
+      expect(feeSummaryFilteredA.status).toBe(200);
+      expect(feeSummaryFilteredA.body.data).toEqual({
+        totalChargedPaise: 0,
+        totalCollectedPaise: 0,
+        outstandingPaise: 0,
+      });
+
+      // C5. Report, search, pagination & count isolation
+      const stuSearchBRes = await request(app)
+        .get('/api/v1/people/students?q=Bravo&page=1&pageSize=10')
+        .set('Cookie', cookieA);
+      expect(stuSearchBRes.status).toBe(200);
+      expect(stuSearchBRes.body.data).toEqual([]);
+      expect(stuSearchBRes.body.meta?.total).toBe(0);
+
+      const stuPageARes = await request(app)
+        .get('/api/v1/people/students?page=1&pageSize=10')
+        .set('Cookie', cookieA);
+      expect(stuPageARes.status).toBe(200);
+      expect(stuPageARes.body.data.map((s: { id: string }) => s.id)).toEqual([stuA.id]);
+      expect(stuPageARes.body.meta?.total).toBe(1);
+
+      const reportA = await request(app)
+        .get(`/api/v1/attendance/reports/monthly?academicSessionId=${ayB.id}&month=2026-04`)
+        .set('Cookie', cookieA);
+      expect(reportA.status).toBe(200);
+      expect(reportA.body.data.summary).toEqual([]);
+
+      // C6. Cross-tenant parent references (API + DB composite FK)
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/people/students/${stuB.id}/guardians`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({
+              fullName: 'Hacked Guardian',
+              relationship: 'mother',
+              phone: '9999999999',
+              isPrimary: false,
+            })
+        ).status,
+      ).toBe(404);
+
+      // D. Tenant selector tampering: forged & invalid x-institution-slug / ?institutionId
+      const tamperedClasses = await request(app)
+        .get(`/api/v1/school/classes?institutionId=${instB.id}`)
+        .set('Cookie', cookieA)
+        .set('x-institution-slug', instB.slug);
+      expect(tamperedClasses.status).toBe(200);
+      const tamperedClassIds = tamperedClasses.body.data.map((c: { id: string }) => c.id);
+      expect(tamperedClassIds).toEqual(expect.arrayContaining([clsA.id, createdClassId]));
+      expect(tamperedClassIds).toHaveLength(2);
+
+      const invalidSelectorClasses = await request(app)
+        .get('/api/v1/school/classes?institutionId=00000000-0000-4000-8000-000000000000')
+        .set('Cookie', cookieA)
+        .set('x-institution-slug', 'nonexistent-school-slug');
+      expect(invalidSelectorClasses.status).toBe(200);
+      const invalidSelectorClassIds = invalidSelectorClasses.body.data.map(
+        (c: { id: string }) => c.id,
+      );
+      expect(invalidSelectorClassIds).toEqual(expect.arrayContaining([clsA.id, createdClassId]));
+      expect(invalidSelectorClassIds).toHaveLength(2);
+
+      // E. Expired session / missing / revoked / suspended tenant context fails closed
+      expect(
+        (await request(app).get('/api/v1/school/classes').set('Cookie', expiredCookieA)).status,
+      ).toBe(401);
+      expect(
+        (await request(app).get('/api/v1/school/classes').set('Cookie', unboundCookieA)).status,
+      ).toBe(400);
+      await db
+        .update(institutions)
+        .set({ status: 'suspended' })
+        .where(eq(institutions.id, instB.id));
+      expect((await request(app).get('/api/v1/school/classes').set('Cookie', cookieB)).status).toBe(
+        403,
+      );
+      await db
+        .update(institutionMemberships)
+        .set({ status: 'revoked', revokedAt: now })
+        .where(eq(institutionMemberships.id, memA.id));
+      expect((await request(app).get('/api/v1/school/classes').set('Cookie', cookieA)).status).toBe(
+        403,
+      );
+      // Valid user selecting an institution without membership fails closed (403)
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/auth/active-institution')
+            .set('Cookie', cookiePrincipalA)
+            .set(mutHeaders)
+            .send({ institutionId: instB.id })
+        ).status,
+      ).toBe(403);
+      // Revoking a membership role denies subsequent requests (403)
+      await db
+        .update(membershipRoles)
+        .set({ revokedAt: now })
+        .where(eq(membershipRoles.membershipId, memPrincipalA.id));
+      expect(
+        (await request(app).get('/api/v1/school/classes').set('Cookie', cookiePrincipalA)).status,
+      ).toBe(403);
+
+      // F. DEC-028 Legacy finance endpoints remain contained (404)
+      expect((await request(app).get('/api/v1/finance/plans').set('Cookie', cookieB)).status).toBe(
+        404,
+      );
+
+      // G. Database-level composite FK isolation
+      await expect(
+        db.insert(classOfferings).values({
+          institutionId: instA.id,
+          schoolClassId: clsA.id,
+          academicSessionId: ayB.id, // wrong institution's academic session
+          sectionsEnabled: false,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(studentEnrollments).values({
+          institutionId: instA.id,
+          studentId: stuB.id, // wrong institution's student
+          classOfferingId: offA.id,
+          schoolClassId: clsA.id,
+          academicSessionId: ayA.id,
+          startsOn: '2026-04-01',
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(guardianRelationships).values({
+          institutionId: instA.id,
+          studentId: stuA.id,
+          guardianContactId: guardB.id, // wrong institution's guardian
+          relationship: 'father',
+          isPrimary: false,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(sections).values({
+          institutionId: instA.id,
+          schoolClassId: clsB.id, // wrong institution's class
+          code: 'X1',
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(teacherAssignments).values({
+          institutionId: instA.id,
+          staffId: staffB.id, // wrong institution's staff
+          classOfferingId: offA.id,
+          sectionsEnabled: false,
+          startsOn: '2026-04-01',
+          createdByUserId: ownerA.id,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(attendanceSessions).values({
+          institutionId: instA.id,
+          classOfferingId: offB.id, // wrong institution's offering
+          schoolClassId: clsA.id,
+          academicSessionId: ayA.id,
+          sectionsEnabled: false,
+          attendanceDate: '2026-04-12',
+          status: 'draft',
+        }),
+      ).rejects.toThrow();
+      await expect(
+        db.insert(importBatches).values({
+          institutionId: instA.id,
+          academicSessionId: ayB.id, // wrong institution's academic session
+          uploadedByUserId: ownerA.id,
+          totalRows: 1,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      if (staffInvitationId) {
+        await db
+          .delete(emailDeliveryOutbox)
+          .where(eq(emailDeliveryOutbox.invitationId, staffInvitationId));
+        await db
+          .delete(institutionInvitations)
+          .where(eq(institutionInvitations.id, staffInvitationId));
+      }
+      // Deterministic FK-ordered cleanup of all non-append-only fixture records.
+      // Append-only trigger-protected tables (financial_events, financial_ledger_entries,
+      // fee_records, attendance_sessions, attendance_records, import_batches, import_rows,
+      // and audit_events) and their direct instB FK anchors are preserved by design.
+      await db.delete(sessions).where(eq(sessions.userId, ownerA.id));
+      await db.delete(sessions).where(eq(sessions.userId, principalA.id));
+      await db.delete(sessions).where(eq(sessions.userId, ownerB.id));
+      await db
+        .delete(guardianRelationships)
+        .where(eq(guardianRelationships.institutionId, instA.id));
+      await db
+        .delete(guardianRelationships)
+        .where(eq(guardianRelationships.institutionId, instB.id));
+      await db.delete(guardianContacts).where(eq(guardianContacts.institutionId, instA.id));
+      await db.delete(guardianContacts).where(eq(guardianContacts.institutionId, instB.id));
+      await db.delete(teacherAssignments).where(eq(teacherAssignments.institutionId, instA.id));
+      await db.delete(teacherAssignments).where(eq(teacherAssignments.institutionId, instB.id));
+      await db.delete(staff).where(eq(staff.institutionId, instA.id));
+      await db.delete(staff).where(eq(staff.institutionId, instB.id));
+      await db
+        .delete(institutionPaymentMethods)
+        .where(eq(institutionPaymentMethods.institutionId, instA.id));
+      await db
+        .delete(institutionPaymentMethods)
+        .where(eq(institutionPaymentMethods.institutionId, instB.id));
+      await db.delete(institutionSettings).where(eq(institutionSettings.institutionId, instA.id));
+      await db.delete(institutionSettings).where(eq(institutionSettings.institutionId, instB.id));
+      await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instA.id));
+      await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instB.id));
+
+      // Inst A has no append-only financial/attendance/import rows, so all remaining Inst A domain entities clean up deterministically
+      // (instA itself is preserved only if audit_events references it via audit_event_institution_fk)
+      await db.delete(studentPlacements).where(eq(studentPlacements.institutionId, instA.id));
+      await db.delete(studentEnrollments).where(eq(studentEnrollments.institutionId, instA.id));
+      await db.delete(sectionOfferings).where(eq(sectionOfferings.institutionId, instA.id));
+      await db.delete(sections).where(eq(sections.institutionId, instA.id));
+      await db.delete(classOfferings).where(eq(classOfferings.institutionId, instA.id));
+      await db.delete(schoolClasses).where(eq(schoolClasses.institutionId, instA.id));
+      await db.delete(feeCategories).where(eq(feeCategories.institutionId, instA.id));
+      await db.delete(students).where(eq(students.institutionId, instA.id));
+      await db.delete(academicSessions).where(eq(academicSessions.institutionId, instA.id));
+      await db
+        .delete(institutionMemberships)
+        .where(eq(institutionMemberships.institutionId, instA.id));
+      await db.delete(users).where(eq(users.id, principalA.id));
+      await db.delete(users).where(eq(users.id, ownerA.id));
+
+      // Verify zero non-append-only fixture records remain
+      expect(
+        await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, ownerA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.userId, principalA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db.select({ id: sessions.id }).from(sessions).where(eq(sessions.userId, ownerB.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: guardianContacts.id })
+          .from(guardianContacts)
+          .where(eq(guardianContacts.institutionId, instB.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: teacherAssignments.id })
+          .from(teacherAssignments)
+          .where(eq(teacherAssignments.institutionId, instB.id)),
+      ).toHaveLength(0);
+      expect(
+        await db.select({ id: staff.id }).from(staff).where(eq(staff.institutionId, instB.id)),
+      ).toHaveLength(0);
+      expect(
+        await db
+          .select({ id: schoolClasses.id })
+          .from(schoolClasses)
+          .where(eq(schoolClasses.institutionId, instA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db.select({ id: users.id }).from(users).where(eq(users.id, principalA.id)),
+      ).toHaveLength(0);
+      expect(
+        await db.select({ id: users.id }).from(users).where(eq(users.id, ownerA.id)),
+      ).toHaveLength(0);
+    }
+  });
+
+  it('enforces owner_seat_invitation_tenant_fk with ON DELETE SET NULL (invitation_id) in PostgreSQL', async () => {
+    const { eq } = await import('drizzle-orm');
+    const { institutionInvitations, institutionOwnerSeats, institutions, users } =
+      await import('../src/db/schema.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const now = new Date();
+    const [creator] = await db
+      .insert(users)
+      .values({
+        email: `d7-seat-creator-${suffix}@schoovanta.test`,
+        fullName: 'Seat Creator',
+        passwordHash: await hashPassword('Seat-Creator-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `D7 Seat A ${suffix}`, slug: `d7-seat-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `D7 Seat B ${suffix}`, slug: `d7-seat-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id });
+
+    try {
+      const [invB] = await db
+        .insert(institutionInvitations)
+        .values({
+          institutionId: instB.id,
+          invitedEmail: `owner-b-${suffix}@schoovanta.test`,
+          intendedRole: 'school_owner',
+          tokenHash: `d7-seat-hash-${suffix}`.padEnd(64, '0').slice(0, 64),
+          expiresAt: new Date(now.getTime() + 3600_000),
+          createdByUserId: creator.id,
+        })
+        .returning({ id: institutionInvitations.id });
+
+      // Cross-tenant reference (Inst A seat -> Inst B invitation) must be rejected by PostgreSQL
+      await expect(
+        db.insert(institutionOwnerSeats).values({
+          institutionId: instA.id,
+          seatNumber: 1,
+          invitationId: invB.id,
+          status: 'pending',
+        }),
+      ).rejects.toThrow();
+
+      // Same-tenant reference (Inst B seat -> Inst B invitation) succeeds
+      const [seatB] = await db
+        .insert(institutionOwnerSeats)
+        .values({
+          institutionId: instB.id,
+          seatNumber: 1,
+          invitationId: invB.id,
+          status: 'pending',
+        })
+        .returning({ id: institutionOwnerSeats.id });
+      expect(seatB.id).toBeTruthy();
+
+      // Nullable invitation_id succeeds
+      const [seatANull] = await db
+        .insert(institutionOwnerSeats)
+        .values({
+          institutionId: instA.id,
+          seatNumber: 2,
+          invitationId: null,
+          status: 'pending',
+        })
+        .returning({ id: institutionOwnerSeats.id });
+      expect(seatANull.id).toBeTruthy();
+
+      // Deleting invB sets ONLY invitation_id to NULL while preserving institution_id
+      await db.delete(institutionInvitations).where(eq(institutionInvitations.id, invB.id));
+      const [seatBAfterDelete] = await db
+        .select({
+          institutionId: institutionOwnerSeats.institutionId,
+          invitationId: institutionOwnerSeats.invitationId,
+        })
+        .from(institutionOwnerSeats)
+        .where(eq(institutionOwnerSeats.id, seatB.id));
+      expect(seatBAfterDelete.institutionId).toBe(instB.id);
+      expect(seatBAfterDelete.invitationId).toBeNull();
+    } finally {
+      await db
+        .delete(institutionOwnerSeats)
+        .where(eq(institutionOwnerSeats.institutionId, instA.id));
+      await db
+        .delete(institutionOwnerSeats)
+        .where(eq(institutionOwnerSeats.institutionId, instB.id));
+      await db
+        .delete(institutionInvitations)
+        .where(eq(institutionInvitations.institutionId, instA.id));
+      await db
+        .delete(institutionInvitations)
+        .where(eq(institutionInvitations.institutionId, instB.id));
+      await db.delete(institutions).where(eq(institutions.id, instA.id));
+      await db.delete(institutions).where(eq(institutions.id, instB.id));
+      await db.delete(users).where(eq(users.id, creator.id));
+    }
+  });
+});
+
+describe('Day 8 PG 17 Institution Onboarding & Settings Persistence', () => {
+  it('persists regional/policy settings, enforces limited-role authority, and keeps onboarding_pending profile read-only', async () => {
+    const { createHash, randomUUID } = await import('node:crypto');
+    const request = (await import('supertest')).default;
+    const { eq } = await import('drizzle-orm');
+    const { createServer } = await import('../src/config/server.js');
+    const { seedPermissions } = await import('../src/db/seeds/permissions.js');
+    const {
+      institutionMemberships,
+      institutionOwnerSeats,
+      institutions,
+      membershipRoles,
+      sessions,
+      users,
+    } = await import('../src/db/schema.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { signAccessToken } = await import('../src/modules/auth/jwt.js');
+
+    await seedPermissions();
+    const app = createServer(async () => undefined);
+    const suffix = randomUUID().slice(0, 8);
+    const ownerEmail = `d8-owner-${suffix}@schoovanta.test`;
+    const principalEmail = `d8-principal-${suffix}@schoovanta.test`;
+    const onboardingOwnerEmail = `d8-onboard-${suffix}@schoovanta.test`;
+    const passwordHash = await hashPassword('Day8StrongPass!123');
+
+    const [owner] = await db
+      .insert(users)
+      .values({ email: ownerEmail, fullName: 'Day8 Owner', passwordHash, isActive: true })
+      .returning({ id: users.id });
+    const [principal] = await db
+      .insert(users)
+      .values({ email: principalEmail, fullName: 'Day8 Principal', passwordHash, isActive: true })
+      .returning({ id: users.id });
+    const [onboardingOwner] = await db
+      .insert(users)
+      .values({
+        email: onboardingOwnerEmail,
+        fullName: 'Day8 Onboard Owner',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const [activeInst] = await db
+      .insert(institutions)
+      .values({
+        name: `Day8 Active ${suffix}`,
+        slug: `d8-active-${suffix}`,
+        status: 'active',
+        timezone: 'Asia/Kolkata',
+        locale: 'en-IN',
+        currency: 'INR',
+      })
+      .returning({ id: institutions.id, slug: institutions.slug });
+
+    const [pendingInst] = await db
+      .insert(institutions)
+      .values({
+        name: `Day8 Pending ${suffix}`,
+        slug: `d8-pending-${suffix}`,
+        status: 'onboarding_pending',
+        timezone: 'Asia/Kolkata',
+        locale: 'en-IN',
+        currency: 'INR',
+      })
+      .returning({ id: institutions.id, slug: institutions.slug });
+
+    const [ownerMem] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: activeInst.id,
+        userId: owner.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values({
+      institutionId: activeInst.id,
+      membershipId: ownerMem.id,
+      role: 'school_owner',
+    });
+
+    const [principalMem] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: activeInst.id,
+        userId: principal.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values({
+      institutionId: activeInst.id,
+      membershipId: principalMem.id,
+      role: 'principal',
+    });
+
+    const [onboardMem] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: pendingInst.id,
+        userId: onboardingOwner.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values({
+      institutionId: pendingInst.id,
+      membershipId: onboardMem.id,
+      role: 'school_owner',
+    });
+
+    await db.insert(institutionOwnerSeats).values([
+      {
+        institutionId: pendingInst.id,
+        seatNumber: 1,
+        userId: onboardingOwner.id,
+        status: 'active',
+      },
+      {
+        institutionId: pendingInst.id,
+        seatNumber: 2,
+        userId: null,
+        status: 'pending',
+      },
+    ]);
+
+    const ownerSessionId = randomUUID();
+    const principalSessionId = randomUUID();
+    const onboardSessionId = randomUUID();
+    const expiresAt = new Date(Date.now() + 3600_000);
+    const hashToken = (raw: string) => createHash('sha256').update(raw).digest('hex');
+    await db.insert(sessions).values([
+      {
+        id: ownerSessionId,
+        userId: owner.id,
+        activeInstitutionId: activeInst.id,
+        tokenHash: hashToken(`d8-owner-${suffix}`),
+        expiresAt,
+      },
+      {
+        id: principalSessionId,
+        userId: principal.id,
+        activeInstitutionId: activeInst.id,
+        tokenHash: hashToken(`d8-principal-${suffix}`),
+        expiresAt,
+      },
+      {
+        id: onboardSessionId,
+        userId: onboardingOwner.id,
+        activeInstitutionId: pendingInst.id,
+        tokenHash: hashToken(`d8-onboard-${suffix}`),
+        expiresAt,
+      },
+    ]);
+
+    const csrf = `d8-csrf-${suffix}`;
+    const mutHeaders = { Origin: 'http://localhost:3000', 'x-csrf-token': csrf };
+    const ownerCookie = `schoovanta_access=${signAccessToken(owner.id, ownerSessionId)}; schoovanta_csrf=${csrf}`;
+    const principalCookie = `schoovanta_access=${signAccessToken(principal.id, principalSessionId)}; schoovanta_csrf=${csrf}`;
+    const onboardCookie = `schoovanta_access=${signAccessToken(onboardingOwner.id, onboardSessionId)}; schoovanta_csrf=${csrf}`;
+
+    try {
+      // 1. Owner updates regional + attendance + calendar settings in PostgreSQL
+      const patchRes = await request(app)
+        .patch('/api/v1/school/settings')
+        .set('Cookie', ownerCookie)
+        .set(mutHeaders)
+        .set('x-institution-slug', activeInst.slug)
+        .send({
+          timezone: 'America/New_York',
+          locale: 'en-US',
+          currency: 'USD',
+          attendancePolicy: {
+            markingWindow: { opensAt: '08:00', closesAt: '10:00' },
+            lateCutoff: '08:20',
+            holidays: { weekdays: [0, 6], dates: ['2026-12-25'] },
+            leaveStatuses: ['sick', 'excused'],
+            excusedEnabled: true,
+            halfDayEnabled: false,
+          },
+          calendarPolicy: {
+            workingDays: [1, 2, 3, 4, 5],
+            holidays: [{ date: '2026-12-25', name: 'Winter Holiday' }],
+          },
+        });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.body.data.institution.currency).toBe('USD');
+
+      const [persistedInst] = await db
+        .select()
+        .from(institutions)
+        .where(eq(institutions.id, activeInst.id));
+      expect(persistedInst.timezone).toBe('America/New_York');
+      expect(persistedInst.locale).toBe('en-US');
+      expect(persistedInst.currency).toBe('USD');
+
+      // 2. Principal cannot mutate regional/identity fields, but CAN mutate attendance/calendar policies
+      const principalDenied = await request(app)
+        .patch('/api/v1/school/settings')
+        .set('Cookie', principalCookie)
+        .set(mutHeaders)
+        .set('x-institution-slug', activeInst.slug)
+        .send({ currency: 'EUR' });
+      expect(principalDenied.status).toBe(403);
+      expect(principalDenied.body.error.code).toBe('INSUFFICIENT_ROLE_AUTHORITY');
+
+      const principalAllowed = await request(app)
+        .patch('/api/v1/school/settings')
+        .set('Cookie', principalCookie)
+        .set(mutHeaders)
+        .set('x-institution-slug', activeInst.slug)
+        .send({ attendancePolicy: { halfDayEnabled: true } });
+      expect(principalAllowed.status).toBe(200);
+
+      // 3. Onboarding owner can view profile and owner-seat progress, but cannot mutate it.
+      const onboardGet = await request(app)
+        .get('/api/v1/institutions/current/onboarding')
+        .set('Cookie', onboardCookie)
+        .set('x-institution-slug', pendingInst.slug);
+      expect(onboardGet.status).toBe(200);
+      expect(onboardGet.body.data.institution.name).toBe('Day8 Pending ' + suffix);
+      expect(onboardGet.body.data.institution.timezone).toBe('Asia/Kolkata');
+      expect(onboardGet.body.data.institution.locale).toBe('en-IN');
+      expect(onboardGet.body.data.institution.currency).toBe('INR');
+      expect(onboardGet.body.data.seats).toHaveLength(2);
+
+      const onboardPatch = await request(app)
+        .patch('/api/v1/institutions/current/onboarding')
+        .set('Cookie', onboardCookie)
+        .set(mutHeaders)
+        .set('x-institution-slug', pendingInst.slug)
+        .send({ name: 'Unauthorized Day8 Change ' + suffix });
+      expect(onboardPatch.status).toBe(404);
+
+      const onboardGetAfterPatch = await request(app)
+        .get('/api/v1/institutions/current/onboarding')
+        .set('Cookie', onboardCookie)
+        .set('x-institution-slug', pendingInst.slug);
+      expect(onboardGetAfterPatch.status).toBe(200);
+      expect(onboardGetAfterPatch.body.data.institution.name).toBe('Day8 Pending ' + suffix);
+      expect(onboardGetAfterPatch.body.data.institution.status).toBe('onboarding_pending');
+
+      // School operational settings remain blocked while onboarding_pending
+      const blockedSettings = await request(app)
+        .patch('/api/v1/school/settings')
+        .set('Cookie', onboardCookie)
+        .set(mutHeaders)
+        .set('x-institution-slug', pendingInst.slug)
+        .send({ currency: 'USD' });
+      expect(blockedSettings.status).toBe(403);
+      expect(blockedSettings.body.error.code).toBe('INSTITUTION_ACCESS_DENIED');
+    } finally {
+      await db.delete(sessions).where(eq(sessions.userId, owner.id));
+      await db.delete(sessions).where(eq(sessions.userId, principal.id));
+      await db.delete(sessions).where(eq(sessions.userId, onboardingOwner.id));
     }
   });
 });
