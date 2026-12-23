@@ -617,11 +617,15 @@ export function createPlatformRouter(
   router.post(
     '/institutions/:institutionId/suspend',
     requireSession,
-    createRequirePlatformPermission(repository, 'platform.institution.suspend'),
+    createRequirePlatformPermission(repository, 'platform.school.suspend'),
     async (request, response, next) => {
       try {
         const institutionId = String(request.params.institutionId ?? '');
         const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+        const incidentRef =
+          typeof request.body?.incidentRef === 'string'
+            ? request.body.incidentRef.trim()
+            : undefined;
         if (!z.string().uuid().safeParse(institutionId).success || reason.length < 5) {
           sendError(response, 400, 'VALIDATION_ERROR', 'Provide a valid institutionId and reason.');
           return;
@@ -635,6 +639,7 @@ export function createPlatformRouter(
           actorUserId: auth.user.id,
           institutionId,
           reason,
+          incidentRef,
           now: new Date(),
         });
         if (res === 'not_found') {
@@ -760,7 +765,7 @@ export function createPlatformRouter(
   router.post(
     '/support-grants',
     requireSession,
-    createRequirePlatformPermission(repository, 'platform.support_grant.request'),
+    createRequirePlatformPermission(repository, 'platform.support.request'),
     async (request, response, next) => {
       const schema = z
         .object({
@@ -899,6 +904,185 @@ export function createPlatformRouter(
   );
 
   router.post(
+    '/support-grants/:grantId/actions/approve',
+    requireSession,
+    requirePlatformOwner,
+    createRequireFreshMfaChallenge(repository, 'platform.support_action.approve', () => null),
+    async (request, response, next) => {
+      const grantId = String(request.params.grantId ?? '');
+      const schema = z
+        .object({
+          institutionId: z.string().uuid(),
+          resourceType: z.string().trim().min(2).max(100),
+          resourceId: z.string().trim().min(1).max(128),
+          actionCode: z.string().trim().min(3).max(120),
+          requestedByUserId: z.string().uuid(),
+          requestReason: z.string().trim().min(5).max(500),
+          decisionReason: z.string().trim().min(5).max(500),
+          challengeId: z.string().uuid().optional(),
+        })
+        .strict();
+      const parsed = schema.safeParse(request.body);
+      if (!z.string().uuid().safeParse(grantId).success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid grantId and support action approval details.',
+        );
+        return;
+      }
+      if (!repository.approveSupportWriteAction) {
+        sendError(response, 503, 'PLATFORM_UNAVAILABLE', 'Support action approval unavailable.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const res = await repository.approveSupportWriteAction({
+          grantId,
+          institutionId: parsed.data.institutionId,
+          resourceType: parsed.data.resourceType,
+          resourceId: parsed.data.resourceId,
+          actionCode: parsed.data.actionCode,
+          requestedByUserId: parsed.data.requestedByUserId,
+          approvedByOwnerUserId: auth.user.id,
+          requestReason: parsed.data.requestReason,
+          decisionReason: parsed.data.decisionReason,
+          now: new Date(),
+        });
+        if (!res) {
+          sendError(
+            response,
+            409,
+            'SUPPORT_ACTION_APPROVAL_INVALID',
+            'Support grant is not active, recipient mismatch, or resource is outside grant scope.',
+          );
+          return;
+        }
+        sendSuccess(response, res, 201);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/support-grants/:grantId/read-attendance-session',
+    requireSession,
+    createRequirePlatformPermission(repository, 'platform.support.access'),
+    async (request, response, next) => {
+      const grantId = String(request.params.grantId ?? '');
+      const schema = z
+        .object({
+          institutionId: z.string().uuid(),
+          supportCaseId: z.string().trim().min(3).max(120),
+          sessionId: z.string().uuid(),
+        })
+        .strict();
+      const parsed = schema.safeParse(request.body);
+      if (!z.string().uuid().safeParse(grantId).success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid grantId, institutionId, supportCaseId, and sessionId.',
+        );
+        return;
+      }
+      if (!repository.readAttendanceSessionWithSupportContext) {
+        sendError(response, 503, 'PLATFORM_UNAVAILABLE', 'Support service unavailable.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const res = await repository.readAttendanceSessionWithSupportContext({
+          grantId,
+          actorUserId: auth.user.id,
+          institutionId: parsed.data.institutionId,
+          supportCaseId: parsed.data.supportCaseId,
+          sessionId: parsed.data.sessionId,
+          requestId:
+            typeof response.locals?.requestId === 'string'
+              ? response.locals.requestId
+              : randomUUID(),
+          now: new Date(),
+        });
+        if (!res.ok) {
+          sendError(
+            response,
+            res.reason === 'resource_not_found' ? 404 : 403,
+            res.reason.toUpperCase(),
+            'Support access denied or resource not found.',
+          );
+          return;
+        }
+        sendSuccess(response, res.session);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/support-grants/:grantId/update-institution-settings',
+    requireSession,
+    createRequirePlatformPermission(repository, 'platform.support.access'),
+    async (request, response, next) => {
+      const grantId = String(request.params.grantId ?? '');
+      const schema = z
+        .object({
+          institutionId: z.string().uuid(),
+          supportCaseId: z.string().trim().min(3).max(120),
+          excusedEnabled: z.boolean(),
+          reason: z.string().trim().min(5).max(500),
+        })
+        .strict();
+      const parsed = schema.safeParse(request.body);
+      if (!z.string().uuid().safeParse(grantId).success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid grantId, institutionId, supportCaseId, excusedEnabled, and reason.',
+        );
+        return;
+      }
+      if (!repository.updateInstitutionSettingsWithSupportContext) {
+        sendError(response, 503, 'PLATFORM_UNAVAILABLE', 'Support service unavailable.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const res = await repository.updateInstitutionSettingsWithSupportContext({
+          grantId,
+          actorUserId: auth.user.id,
+          institutionId: parsed.data.institutionId,
+          supportCaseId: parsed.data.supportCaseId,
+          excusedEnabled: parsed.data.excusedEnabled,
+          reason: parsed.data.reason,
+          requestId:
+            typeof response.locals?.requestId === 'string'
+              ? response.locals.requestId
+              : randomUUID(),
+          now: new Date(),
+        });
+        if (!res.ok) {
+          sendError(
+            response,
+            res.reason === 'resource_not_found' ? 404 : 403,
+            res.reason.toUpperCase(),
+            'Support write action denied or resource not found.',
+          );
+          return;
+        }
+        sendSuccess(response, { institutionId: res.institutionId, approvalId: res.approvalId });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
     '/migrations/approve',
     requireSession,
     requirePlatformOwner,
@@ -937,7 +1121,7 @@ export function createPlatformRouter(
   router.post(
     '/migrations/execute',
     requireSession,
-    createRequirePlatformPermission(repository, 'platform.migration.execute'),
+    createRequirePlatformPermission(repository, 'platform.migration.execute_approved'),
     async (request, response, next) => {
       const schema = z
         .object({

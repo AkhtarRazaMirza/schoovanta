@@ -83,6 +83,7 @@ export interface PlatformRepository {
     actorUserId: string;
     institutionId: string;
     reason: string;
+    incidentRef?: string;
     now: Date;
   }): Promise<'suspended' | 'not_found' | 'already_archived'>;
   restoreInstitution?(input: {
@@ -210,10 +211,63 @@ export interface PlatformRepository {
     grantId: string;
     actorUserId: string;
     institutionId: string;
+    supportCaseId: string;
     resourceType: string;
     resourceId: string;
+    requestId?: string;
     now: Date;
-  }): Promise<SupportAccessContext | undefined>;
+  }): Promise<Readonly<SupportAccessContext> | undefined>;
+  consumeSupportWriteApproval?(input: {
+    grantId: string;
+    institutionId: string;
+    resourceType: string;
+    resourceId: string;
+    actionCode: string;
+    actorUserId: string;
+    now: Date;
+  }): Promise<{ approvalId: string } | undefined>;
+  readAttendanceSessionWithSupportContext?(input: {
+    grantId: string;
+    actorUserId: string;
+    institutionId: string;
+    supportCaseId: string;
+    sessionId: string;
+    requestId: string;
+    now: Date;
+  }): Promise<
+    | {
+        ok: true;
+        supportContext: Readonly<SupportAccessContext>;
+        session: {
+          id: string;
+          institutionId: string;
+          attendanceDate: string;
+          status: string;
+        };
+      }
+    | { ok: false; reason: 'support_access_denied' | 'resource_not_found' }
+  >;
+  updateInstitutionSettingsWithSupportContext?(input: {
+    grantId: string;
+    actorUserId: string;
+    institutionId: string;
+    supportCaseId: string;
+    excusedEnabled: boolean;
+    reason: string;
+    requestId: string;
+    now: Date;
+  }): Promise<
+    | {
+        ok: true;
+        supportContext: Readonly<SupportAccessContext>;
+        approvalId: string;
+        institutionId: string;
+      }
+    | {
+        ok: false;
+        reason: 'support_access_denied' | 'write_approval_required' | 'resource_not_found';
+      }
+  >;
   approveProductionMigration?(input: {
     actorUserId: string;
     migrationName: string;
@@ -228,7 +282,14 @@ export interface PlatformRepository {
     now: Date;
   }): Promise<
     | { ok: true; executionEventId: string }
-    | { ok: false; reason: 'approval_not_found' | 'self_approval_forbidden' | 'checksum_mismatch' }
+    | {
+        ok: false;
+        reason:
+          | 'approval_not_found'
+          | 'self_approval_forbidden'
+          | 'checksum_mismatch'
+          | 'already_executed';
+      }
   >;
 }
 
@@ -242,4 +303,5 @@ export interface SupportAccessContext {
   expiresAt: Date;
   resourceType: string;
   resourceId: string;
+  requestId: string;
 }
