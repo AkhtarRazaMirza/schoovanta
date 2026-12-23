@@ -19,6 +19,8 @@ const createSchoolClassSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
     sortOrder: z.number().int().min(0).max(1000),
+    academicSessionId: z.string().uuid().optional(),
+    sectionsEnabled: z.boolean().optional(),
   })
   .strict();
 const createClassOfferingSchema = z
@@ -224,16 +226,33 @@ export function createSchoolRouter(
           actorUserId: auth.user.id,
           name: parsed.data.name,
           sortOrder: parsed.data.sortOrder,
+          ...(parsed.data.academicSessionId !== undefined
+            ? {
+                academicSessionId: parsed.data.academicSessionId,
+                sectionsEnabled: parsed.data.sectionsEnabled,
+              }
+            : {}),
         });
         sendSuccess(response, created, 201);
       } catch (error) {
         const databaseError = error as { code?: string; cause?: { code?: string } };
-        if ((databaseError.code ?? databaseError.cause?.code) === '23505') {
+        const code =
+          databaseError.code ?? databaseError.cause?.code ?? (error as { code?: string }).code;
+        if (code === '23505') {
           sendError(
             response,
             409,
             'CLASS_ALREADY_EXISTS',
             'A class with this name already exists in the school.',
+          );
+          return;
+        }
+        if (code === 'ACADEMIC_SESSION_NOT_FOUND' || code === '23503') {
+          sendError(
+            response,
+            404,
+            'ACADEMIC_SESSION_NOT_FOUND',
+            'The selected academic session was not found in this school.',
           );
           return;
         }
@@ -270,7 +289,17 @@ export function createSchoolRouter(
         sendSuccess(response, created, 201);
       } catch (error) {
         const databaseError = error as { code?: string; cause?: { code?: string } };
-        const code = databaseError.code ?? databaseError.cause?.code;
+        const code =
+          databaseError.code ?? databaseError.cause?.code ?? (error as { code?: string }).code;
+        if (code === 'CLASS_INACTIVE') {
+          sendError(
+            response,
+            409,
+            'CLASS_INACTIVE',
+            'Cannot create a class offering for an inactive class.',
+          );
+          return;
+        }
         if (code === '23505') {
           sendError(
             response,
@@ -280,7 +309,7 @@ export function createSchoolRouter(
           );
           return;
         }
-        if (code === '23503') {
+        if (code === 'CLASS_NOT_FOUND' || code === '23503') {
           sendError(
             response,
             404,
@@ -570,10 +599,13 @@ export function createSchoolRouter(
       const parsed = z
         .object({
           name: z.string().trim().min(1).max(80).optional(),
-          sortOrder: z.number().int().min(0).max(500).optional(),
+          sortOrder: z.number().int().min(0).max(1000).optional(),
           isActive: z.boolean().optional(),
         })
         .strict()
+        .refine((value) => Object.keys(value).length > 0, {
+          message: 'Provide at least one class field to update.',
+        })
         .safeParse(request.body);
       if (!classId.success || !parsed.success) {
         sendError(response, 400, 'VALIDATION_ERROR', 'Provide valid class updates.');
@@ -597,6 +629,16 @@ export function createSchoolRouter(
         }
         sendSuccess(response, updated);
       } catch (error) {
+        const databaseError = error as { code?: string; cause?: { code?: string } };
+        if ((databaseError.code ?? databaseError.cause?.code) === '23505') {
+          sendError(
+            response,
+            409,
+            'CLASS_ALREADY_EXISTS',
+            'A class with this name already exists in the school.',
+          );
+          return;
+        }
         next(error);
       }
     },
@@ -672,6 +714,16 @@ export function createSchoolRouter(
         }
         sendSuccess(response, res.offering);
       } catch (error) {
+        const databaseError = error as { code?: string; cause?: { code?: string } };
+        if ((databaseError.code ?? databaseError.cause?.code) === '23505') {
+          sendError(
+            response,
+            409,
+            'SECTION_ALREADY_EXISTS',
+            'A section with this label already exists for the selected class and session.',
+          );
+          return;
+        }
         next(error);
       }
     },
@@ -748,6 +800,16 @@ export function createSchoolRouter(
         }
         sendSuccess(response, res.offering);
       } catch (error) {
+        const databaseError = error as { code?: string; cause?: { code?: string } };
+        if ((databaseError.code ?? databaseError.cause?.code) === '23505') {
+          sendError(
+            response,
+            409,
+            'SECTION_ALREADY_EXISTS',
+            'A section with this label already exists for the selected class and session.',
+          );
+          return;
+        }
         next(error);
       }
     },

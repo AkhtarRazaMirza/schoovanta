@@ -12,6 +12,7 @@ import {
   sections,
   studentEnrollments,
   studentPlacements,
+  teacherAssignments,
 } from '../../db/schema.js';
 import { isValidAcademicYearRange } from './academic-session-validation.js';
 import type { SchoolRepository } from './types.js';
@@ -214,12 +215,78 @@ export const schoolRepository: SchoolRepository = {
         resourceId: schoolClass.id,
         metadata: { name: schoolClass.name, sortOrder: schoolClass.sortOrder },
       });
+
+      if (input.academicSessionId !== undefined) {
+        const [session] = await transaction
+          .select({ id: academicSessions.id })
+          .from(academicSessions)
+          .where(
+            and(
+              eq(academicSessions.institutionId, input.institutionId),
+              eq(academicSessions.id, input.academicSessionId),
+            ),
+          )
+          .limit(1);
+        if (!session) {
+          throw Object.assign(new Error('Academic session not found'), {
+            code: 'ACADEMIC_SESSION_NOT_FOUND',
+          });
+        }
+        const sectionsEnabled = input.sectionsEnabled ?? true;
+        const [offering] = await transaction
+          .insert(classOfferings)
+          .values({
+            institutionId: input.institutionId,
+            schoolClassId: schoolClass.id,
+            academicSessionId: input.academicSessionId,
+            sectionsEnabled,
+          })
+          .returning({
+            id: classOfferings.id,
+            schoolClassId: classOfferings.schoolClassId,
+            academicSessionId: classOfferings.academicSessionId,
+            sectionsEnabled: classOfferings.sectionsEnabled,
+          });
+        await transaction.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'class_offering.create',
+          resourceType: 'class_offering',
+          resourceId: offering.id,
+          metadata: {
+            schoolClassId: offering.schoolClassId,
+            academicSessionId: offering.academicSessionId,
+            sectionsEnabled: offering.sectionsEnabled,
+          },
+        });
+        return { ...schoolClass, offering };
+      }
+
       return schoolClass;
     });
   },
 
   async createClassOffering(input) {
     return db.transaction(async (transaction) => {
+      const [schoolClass] = await transaction
+        .select({ id: schoolClasses.id, isActive: schoolClasses.isActive })
+        .from(schoolClasses)
+        .where(
+          and(
+            eq(schoolClasses.institutionId, input.institutionId),
+            eq(schoolClasses.id, input.schoolClassId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!schoolClass) {
+        throw Object.assign(new Error('Class not found'), { code: 'CLASS_NOT_FOUND' });
+      }
+      if (!schoolClass.isActive) {
+        throw Object.assign(new Error('Cannot create offering for inactive class'), {
+          code: 'CLASS_INACTIVE',
+        });
+      }
       const [offering] = await transaction
         .insert(classOfferings)
         .values({
@@ -266,7 +333,7 @@ export const schoolRepository: SchoolRepository = {
             eq(classOfferings.id, input.classOfferingId),
           ),
         )
-        .for('share')
+        .for('update')
         .limit(1);
       if (!offering)
         throw Object.assign(new Error('Class offering not found'), {
@@ -296,6 +363,22 @@ export const schoolRepository: SchoolRepository = {
           ),
         )
         .limit(1);
+      const [existingOffering] = await transaction
+        .select({ id: sectionOfferings.id })
+        .from(sectionOfferings)
+        .where(
+          and(
+            eq(sectionOfferings.institutionId, input.institutionId),
+            eq(sectionOfferings.classOfferingId, offering.id),
+            eq(sectionOfferings.sectionId, section.id),
+          ),
+        )
+        .limit(1);
+      if (existingOffering) {
+        throw Object.assign(new Error('Section already exists in this class offering'), {
+          code: '23505',
+        });
+      }
       const [sectionOffering] = await transaction
         .insert(sectionOfferings)
         .values({
@@ -527,10 +610,16 @@ export const schoolRepository: SchoolRepository = {
           isActive: schoolClasses.isActive,
         });
 
+      const action =
+        isActive === false && existing.isActive
+          ? 'school_class.deactivated'
+          : isActive === true && !existing.isActive
+            ? 'school_class.reactivated'
+            : 'school_class.updated';
       await tx.insert(auditEvents).values({
         institutionId,
         actorUserId,
-        action: isActive === false ? 'school_class.deactivated' : 'school_class.updated',
+        action,
         resourceType: 'school_class',
         resourceId: existing.id,
         metadata: { name: updated.name, sortOrder: updated.sortOrder, isActive: updated.isActive },
@@ -574,7 +663,17 @@ export const schoolRepository: SchoolRepository = {
           ),
         )
         .limit(1);
-      if (hasPlacements || hasAttendance) {
+      const [hasTeachers] = await tx
+        .select({ id: teacherAssignments.id })
+        .from(teacherAssignments)
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, institutionId),
+            eq(teacherAssignments.sectionOfferingId, existing.id),
+          ),
+        )
+        .limit(1);
+      if (hasPlacements || hasAttendance || hasTeachers) {
         return { ok: false as const, reason: 'historical_records_exist' as const };
       }
 
@@ -676,7 +775,17 @@ export const schoolRepository: SchoolRepository = {
             ),
           )
           .limit(1);
-        if (hasSectionOfferings || hasEnrollments || hasAttendance) {
+        const [hasTeachers] = await tx
+          .select({ id: teacherAssignments.id })
+          .from(teacherAssignments)
+          .where(
+            and(
+              eq(teacherAssignments.institutionId, institutionId),
+              eq(teacherAssignments.classOfferingId, existing.id),
+            ),
+          )
+          .limit(1);
+        if (hasSectionOfferings || hasEnrollments || hasAttendance || hasTeachers) {
           return { ok: false as const, reason: 'historical_records_exist' as const };
         }
       }

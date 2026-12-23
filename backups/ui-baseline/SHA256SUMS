@@ -4,7 +4,7 @@ d6106cf0afef7fe46a78ae3e4096b141ec8ffb8015fca42fac7712f92f988a25  apps/web/src/a
 57e7734789a78eb6ad97974b6be22d1dbe0ca8fd9d4e3513aacee961105225be  apps/web/src/app/components/theme-toggle.tsx
 c257c3790a16399058ef72c53fb63a503bc60b63652dc615e385a4a0de8375e4  apps/web/src/app/components/workspace-loading.tsx
 351ffed25498f8f1e7ed3a858b0c7560e225bd5cf6e77d42f11755fa1f9b693c  apps/web/src/app/dashboard/academics/academics.module.css
-e1bcd08e1f13273f857b0ce6df7a2894d88e44474f5c90a34deccd3a3aecc837  apps/web/src/app/dashboard/academics/page.tsx
+19515a5f3864272ceabdf08e9733fbd34f51b0ae2562a400ea76b2f9efe57f93  apps/web/src/app/dashboard/academics/page.tsx
 55c66a1b1b7f88c09f4542d60e8e1a6f76ca8a863eec23d1263a0f6fb9fa42ba  apps/web/src/app/dashboard/attendance/page.tsx
 65550fa0b24573a87ee12d57029e56e838c2c72ba61ec613506eb667b3644b78  apps/web/src/app/dashboard/fees/page.tsx
 fb63115f86da43275231c0c49f0b09e2f6789dfa1d7d77e995a1c4adbc7e5424  apps/web/src/app/dashboard/page.tsx

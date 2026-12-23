@@ -4114,3 +4114,374 @@ describe('Day 9 PG 17 Academic Years April–March Invariant & Lifecycle', () =>
     }
   });
 });
+
+describe('Day 10 PG 17 Classes, Offerings, Sections & Historical Integrity', () => {
+  it('enforces atomic class+offering creation, inactive-class guard, cross-year Section reuse, teacher-assignment historical integrity, and tenant isolation', async () => {
+    const { createHash, randomUUID } = await import('node:crypto');
+    const request = (await import('supertest')).default;
+    const { and, eq } = await import('drizzle-orm');
+    const { createServer } = await import('../src/config/server.js');
+    const { seedPermissions } = await import('../src/db/seeds/permissions.js');
+    const {
+      academicSessions,
+      auditEvents,
+      institutionMemberships,
+      institutions,
+      membershipRoles,
+      schoolClasses,
+      sections,
+      sessions,
+      staff,
+      teacherAssignments,
+      users,
+    } = await import('../src/db/schema.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { signAccessToken } = await import('../src/modules/auth/jwt.js');
+
+    await seedPermissions();
+    const app = createServer(async () => undefined);
+    const suffix = randomUUID().slice(0, 8);
+    const passwordHash = await hashPassword('Day10StrongPass!123');
+
+    const [ownerA] = await db
+      .insert(users)
+      .values({
+        email: `d10-a-${suffix}@schoovanta.test`,
+        fullName: 'D10 A',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [ownerB] = await db
+      .insert(users)
+      .values({
+        email: `d10-b-${suffix}@schoovanta.test`,
+        fullName: 'D10 B',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [teacherAUser] = await db
+      .insert(users)
+      .values({
+        email: `d10-t-${suffix}@schoovanta.test`,
+        fullName: 'D10 Teacher',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `D10 Inst A ${suffix}`, slug: `d10-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `D10 Inst B ${suffix}`, slug: `d10-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+
+    const [memA] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: instA.id,
+        userId: ownerA.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    const [memB] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: instB.id,
+        userId: ownerB.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(institutionMemberships).values({
+      institutionId: instA.id,
+      userId: teacherAUser.id,
+      status: 'active',
+      joinedAt: new Date(),
+    });
+
+    await db.insert(membershipRoles).values([
+      { institutionId: instA.id, membershipId: memA.id, role: 'school_owner' },
+      { institutionId: instB.id, membershipId: memB.id, role: 'school_owner' },
+    ]);
+
+    const [staffA] = await db
+      .insert(staff)
+      .values({
+        institutionId: instA.id,
+        userId: teacherAUser.id,
+        fullName: 'D10 Teacher',
+        designation: 'Teacher',
+      })
+      .returning({ id: staff.id });
+
+    const [ayA1] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: instA.id,
+        name: '2027-28',
+        startsOn: '2027-04-01',
+        endsOn: '2028-03-31',
+        status: 'active',
+      })
+      .returning({ id: academicSessions.id });
+    const [ayA2] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: instA.id,
+        name: '2028-29',
+        startsOn: '2028-04-01',
+        endsOn: '2029-03-31',
+        status: 'planned',
+      })
+      .returning({ id: academicSessions.id });
+
+    const sessAId = randomUUID();
+    const sessBId = randomUUID();
+    const hashToken = (raw: string) => createHash('sha256').update(raw).digest('hex');
+    await db.insert(sessions).values([
+      {
+        id: sessAId,
+        userId: ownerA.id,
+        activeInstitutionId: instA.id,
+        tokenHash: hashToken(`d10-a-${suffix}`),
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+      {
+        id: sessBId,
+        userId: ownerB.id,
+        activeInstitutionId: instB.id,
+        tokenHash: hashToken(`d10-b-${suffix}`),
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    ]);
+
+    const csrf = `d10-csrf-${suffix}`;
+    const mutHeaders = { Origin: 'http://localhost:3000', 'x-csrf-token': csrf };
+    const cookieA = `schoovanta_access=${signAccessToken(ownerA.id, sessAId)}; schoovanta_csrf=${csrf}`;
+    const cookieB = `schoovanta_access=${signAccessToken(ownerB.id, sessBId)}; schoovanta_csrf=${csrf}`;
+
+    try {
+      // 1. Atomic rollback when combined class+offering fails on missing academicSessionId
+      const rollbackName = `Rollback-${suffix}`;
+      const rollbackRes = await request(app)
+        .post('/api/v1/school/classes')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instA.slug)
+        .send({
+          name: rollbackName,
+          sortOrder: 1,
+          academicSessionId: randomUUID(),
+          sectionsEnabled: true,
+        });
+      expect(rollbackRes.status).toBe(404);
+      const orphanClasses = await db
+        .select({ id: schoolClasses.id })
+        .from(schoolClasses)
+        .where(
+          and(eq(schoolClasses.institutionId, instA.id), eq(schoolClasses.name, rollbackName)),
+        );
+      expect(orphanClasses).toHaveLength(0);
+
+      // 2. Atomic combined class+offering creation (sectioned) + unsectioned class (no fake sections)
+      const createSectioned = await request(app)
+        .post('/api/v1/school/classes')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          name: 'Class 1',
+          sortOrder: 1,
+          academicSessionId: ayA1.id,
+          sectionsEnabled: true,
+        });
+      expect(createSectioned.status).toBe(201);
+      const class1Id = createSectioned.body.data.id as string;
+      const off1Y1Id = createSectioned.body.data.offering.id as string;
+
+      const createUnsectioned = await request(app)
+        .post('/api/v1/school/classes')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          name: 'Play Group (PG)',
+          sortOrder: 0,
+          academicSessionId: ayA1.id,
+          sectionsEnabled: false,
+        });
+      expect(createUnsectioned.status).toBe(201);
+      const pgSections = await db
+        .select({ id: sections.id })
+        .from(sections)
+        .where(eq(sections.schoolClassId, createUnsectioned.body.data.id));
+      expect(pgSections).toHaveLength(0);
+
+      // 3. Stable Section identity across two academic years with separate SectionOfferings
+      const secY1 = await request(app)
+        .post('/api/v1/school/sections')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ classOfferingId: off1Y1Id, code: 'A', label: 'Section A' });
+      expect(secY1.status).toBe(201);
+
+      const off1Y2 = await request(app)
+        .post('/api/v1/school/class-offerings')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ schoolClassId: class1Id, academicSessionId: ayA2.id, sectionsEnabled: true });
+      expect(off1Y2.status).toBe(201);
+      const off1Y2Id = off1Y2.body.data.id as string;
+
+      const secY2 = await request(app)
+        .post('/api/v1/school/sections')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ classOfferingId: off1Y2Id, code: 'A', label: 'Rose' });
+      expect(secY2.status).toBe(201);
+      expect(secY2.body.data.sectionId).toBe(secY1.body.data.sectionId);
+      expect(secY2.body.data.id).not.toBe(secY1.body.data.id);
+
+      // Duplicate section code in same year rejected (409)
+      const dupSec = await request(app)
+        .post('/api/v1/school/sections')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ classOfferingId: off1Y1Id, code: 'A', label: 'Other' });
+      expect(dupSec.status).toBe(409);
+
+      // 4. Teacher assignment historical integrity blocks section label edit and section-mode change
+      await db.insert(teacherAssignments).values({
+        institutionId: instA.id,
+        staffId: staffA.id,
+        classOfferingId: off1Y1Id,
+        sectionOfferingId: secY1.body.data.id,
+        sectionsEnabled: true,
+        startsOn: '2027-04-01',
+        createdByUserId: ownerA.id,
+      });
+
+      const blockedSecEdit = await request(app)
+        .patch(`/api/v1/school/sections/${secY1.body.data.id}`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ label: 'Tampered' });
+      expect(blockedSecEdit.status).toBe(409);
+      expect(blockedSecEdit.body.error.code).toBe('HISTORICAL_RECORDS_EXIST');
+
+      const blockedModeToggle = await request(app)
+        .patch(`/api/v1/school/class-offerings/${off1Y1Id}`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ sectionsEnabled: false });
+      expect(blockedModeToggle.status).toBe(409);
+      expect(blockedModeToggle.body.error.code).toBe('HISTORICAL_RECORDS_EXIST');
+
+      // Year 2 offering (no historical records yet) can still update label
+      const okSecY2Edit = await request(app)
+        .patch(`/api/v1/school/sections/${secY2.body.data.id}`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ label: 'Lotus' });
+      expect(okSecY2Edit.status).toBe(200);
+
+      // 5. Class deactivate blocks new offerings (409 CLASS_INACTIVE), preserves historical offerings, reactivate works
+      const deactRes = await request(app)
+        .post(`/api/v1/school/classes/${class1Id}/deactivate`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders);
+      expect(deactRes.status).toBe(200);
+      expect(deactRes.body.data.isActive).toBe(false);
+
+      const [ayA3] = await db
+        .insert(academicSessions)
+        .values({
+          institutionId: instA.id,
+          name: '2029-30',
+          startsOn: '2029-04-01',
+          endsOn: '2030-03-31',
+          status: 'planned',
+        })
+        .returning({ id: academicSessions.id });
+      const inactiveOffer = await request(app)
+        .post('/api/v1/school/class-offerings')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ schoolClassId: class1Id, academicSessionId: ayA3.id, sectionsEnabled: true });
+      expect(inactiveOffer.status).toBe(409);
+      expect(inactiveOffer.body.error.code).toBe('CLASS_INACTIVE');
+
+      const reactRes = await request(app)
+        .patch(`/api/v1/school/classes/${class1Id}`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ name: 'Class 1 Primary', sortOrder: 10, isActive: true });
+      expect(reactRes.status).toBe(200);
+      expect(reactRes.body.data.isActive).toBe(true);
+
+      const audits = await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.institutionId, instA.id), eq(auditEvents.resourceId, class1Id)));
+      expect(audits.map((a) => a.action)).toEqual(
+        expect.arrayContaining([
+          'school_class.create',
+          'school_class.deactivated',
+          'school_class.reactivated',
+        ]),
+      );
+
+      // 6. Cross-tenant isolation: Tenant B cannot read or mutate Tenant A's class, offering, or section
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/school/classes')
+            .set('Cookie', cookieB)
+            .set('x-institution-slug', instA.slug)
+        ).body.data,
+      ).toHaveLength(0);
+      expect(
+        (
+          await request(app)
+            .get('/api/v1/school/sections')
+            .set('Cookie', cookieB)
+            .set('x-institution-slug', instA.slug)
+        ).body.data,
+      ).toHaveLength(0);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/classes/${class1Id}`)
+            .set('Cookie', cookieB)
+            .set(mutHeaders)
+            .send({ name: 'Hijack' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/sections/${secY2.body.data.id}`)
+            .set('Cookie', cookieB)
+            .set(mutHeaders)
+            .send({ label: 'Hijack' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post('/api/v1/school/sections')
+            .set('Cookie', cookieB)
+            .set(mutHeaders)
+            .send({ classOfferingId: off1Y2Id, code: 'Z', label: 'Section Z' })
+        ).status,
+      ).toBe(404);
+    } finally {
+      await db.delete(sessions).where(eq(sessions.userId, ownerA.id));
+      await db.delete(sessions).where(eq(sessions.userId, ownerB.id));
+    }
+  });
+});

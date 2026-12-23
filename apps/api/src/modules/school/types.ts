@@ -39,6 +39,8 @@ export interface CreateSchoolClassInput {
   actorUserId: string;
   name: string;
   sortOrder: number;
+  academicSessionId?: string;
+  sectionsEnabled?: boolean;
 }
 
 export interface SchoolClassRecord {
@@ -46,6 +48,7 @@ export interface SchoolClassRecord {
   name: string;
   sortOrder: number;
   isActive: boolean;
+  offering?: ClassOfferingRecord;
 }
 
 export interface CreateClassOfferingInput {
