@@ -30,7 +30,7 @@ function createE2EAuthRepo(options?: {
 }): AuthRepository {
   const isActive = options?.isActive ?? true;
   const permissions = options?.permissions ?? [
-    'institution.manage',
+    'institution.update',
     'student.import',
     'student.import.approve',
     'student.read.school',

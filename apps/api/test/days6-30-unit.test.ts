@@ -52,7 +52,7 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     const authRepo = createAuthRepo([]);
     const platformRepo: PlatformRepository = {
       hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_administrator'),
-      hasPlatformPermission: vi.fn(async (_uid, perm) => perm === 'platform.institution.suspend'),
+      hasPlatformPermission: vi.fn(async (_uid, perm) => perm === 'platform.school.suspend'),
       suspendInstitution: vi.fn(async () => 'suspended' as const),
       restoreInstitution: vi.fn(async () => ({ ok: true as const, status: 'active' as const })),
       findUserEmail: vi.fn(async () => 'admin@platform.test'),
@@ -91,7 +91,7 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     expect(restoreDenied.body.error.code).toBe('PLATFORM_OWNER_REQUIRED');
   });
 
-  it('enforces institution.manage on PATCH /school/settings and membership.invite on POST /people/invitations', async () => {
+  it('enforces institution.update on PATCH /school/settings and membership.invite on POST /people/invitations', async () => {
     const token = signAccessToken('user-1', 'sess-1');
     const schoolRepo = {
       getInstitutionWorkspace: vi.fn(),
@@ -115,7 +115,7 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
 
     const app = express();
     app.use(express.json());
-    app.use('/school', createSchoolRouter(schoolRepo, createAuthRepo(['institution.manage'])));
+    app.use('/school', createSchoolRouter(schoolRepo, createAuthRepo(['institution.update'])));
     app.use('/people', createPeopleRouter(peopleRepo, createAuthRepo(['membership.invite'])));
 
     const patchRes = await request(app)
