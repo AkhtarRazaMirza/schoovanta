@@ -218,6 +218,13 @@
       "when": 1797945619980,
       "tag": "0030_owner_seat_invitation_tenant_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798020148119,
+      "tag": "0031_restore_academic_session_april_march_check",
+      "breakpoints": true
     }
   ]
 }

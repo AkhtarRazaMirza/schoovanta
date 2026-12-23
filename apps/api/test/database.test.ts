@@ -3904,3 +3904,213 @@ describe('Day 8 PG 17 Institution Onboarding & Settings Persistence', () => {
     }
   });
 });
+
+describe('Day 9 PG 17 Academic Years April–March Invariant & Lifecycle', () => {
+  it('enforces academic_session_april_march_check, non-overlap, partial PATCH, lifecycle, and tenant isolation in PostgreSQL', async () => {
+    const { createHash, randomUUID } = await import('node:crypto');
+    const request = (await import('supertest')).default;
+    const { eq } = await import('drizzle-orm');
+    const { createServer } = await import('../src/config/server.js');
+    const { seedPermissions } = await import('../src/db/seeds/permissions.js');
+    const {
+      academicSessions,
+      institutionMemberships,
+      institutions,
+      membershipRoles,
+      sessions,
+      users,
+    } = await import('../src/db/schema.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { signAccessToken } = await import('../src/modules/auth/jwt.js');
+
+    await seedPermissions();
+    const app = createServer(async () => undefined);
+    const suffix = randomUUID().slice(0, 8);
+    const passwordHash = await hashPassword('Day9StrongPass!123');
+
+    const [ownerA] = await db
+      .insert(users)
+      .values({
+        email: `d9-a-${suffix}@schoovanta.test`,
+        fullName: 'D9 A',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [ownerB] = await db
+      .insert(users)
+      .values({
+        email: `d9-b-${suffix}@schoovanta.test`,
+        fullName: 'D9 B',
+        passwordHash,
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [instA] = await db
+      .insert(institutions)
+      .values({ name: `D9 Inst A ${suffix}`, slug: `d9-a-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+    const [instB] = await db
+      .insert(institutions)
+      .values({ name: `D9 Inst B ${suffix}`, slug: `d9-b-${suffix}`, status: 'active' })
+      .returning({ id: institutions.id, slug: institutions.slug });
+
+    const [memA] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: instA.id,
+        userId: ownerA.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    const [memB] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: instB.id,
+        userId: ownerB.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values([
+      { institutionId: instA.id, membershipId: memA.id, role: 'school_owner' },
+      { institutionId: instB.id, membershipId: memB.id, role: 'school_owner' },
+    ]);
+
+    const sessAId = randomUUID();
+    const sessBId = randomUUID();
+    const hashToken = (raw: string) => createHash('sha256').update(raw).digest('hex');
+    await db.insert(sessions).values([
+      {
+        id: sessAId,
+        userId: ownerA.id,
+        activeInstitutionId: instA.id,
+        tokenHash: hashToken(`d9-a-${suffix}`),
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+      {
+        id: sessBId,
+        userId: ownerB.id,
+        activeInstitutionId: instB.id,
+        tokenHash: hashToken(`d9-b-${suffix}`),
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    ]);
+
+    const csrf = `d9-csrf-${suffix}`;
+    const mutHeaders = { Origin: 'http://localhost:3000', 'x-csrf-token': csrf };
+    const cookieA = `schoovanta_access=${signAccessToken(ownerA.id, sessAId)}; schoovanta_csrf=${csrf}`;
+    const cookieB = `schoovanta_access=${signAccessToken(ownerB.id, sessBId)}; schoovanta_csrf=${csrf}`;
+
+    try {
+      // 1. PostgreSQL rejects invalid April-March inserts directly
+      await expect(
+        db.insert(academicSessions).values({
+          institutionId: instA.id,
+          name: 'Invalid PG Insert',
+          startsOn: '2027-04-02',
+          endsOn: '2028-03-31',
+        }),
+      ).rejects.toThrow();
+
+      // 2. HTTP create valid leap-year session (2027-04-01 -> 2028-03-31)
+      const createA = await request(app)
+        .post('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .set('x-institution-slug', instA.slug)
+        .send({ name: '2027-28', startsOn: '2027-04-01', endsOn: '2028-03-31' });
+      expect(createA.status).toBe(201);
+      const idA = createA.body.data.id as string;
+
+      // 3. Partial PATCH that breaks April-March is rejected (400)
+      const badPartial = await request(app)
+        .patch(`/api/v1/school/academic-sessions/${idA}`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ startsOn: '2028-04-01' });
+      expect(badPartial.status).toBe(400);
+
+      // 4. Direct PG update violating April-March is rejected
+      await expect(
+        db
+          .update(academicSessions)
+          .set({ endsOn: '2028-03-30' })
+          .where(eq(academicSessions.id, idA)),
+      ).rejects.toThrow();
+
+      // 5. Same dates allowed in Tenant B, rejected as duplicate/overlap in Tenant A
+      const dupA = await request(app)
+        .post('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ name: '2027-28-dup', startsOn: '2027-04-01', endsOn: '2028-03-31' });
+      expect(dupA.status).toBe(409);
+      const createB = await request(app)
+        .post('/api/v1/school/academic-sessions')
+        .set('Cookie', cookieB)
+        .set(mutHeaders)
+        .send({ name: '2027-28', startsOn: '2027-04-01', endsOn: '2028-03-31' });
+      expect(createB.status).toBe(201);
+
+      // 6. Tenant B cannot mutate Tenant A's session
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/academic-sessions/${idA}`)
+            .set('Cookie', cookieB)
+            .set(mutHeaders)
+            .set('x-institution-slug', instA.slug)
+            .send({ name: 'Cross Tenant' })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/academic-sessions/${idA}/activate`)
+            .set('Cookie', cookieB)
+            .set(mutHeaders)
+        ).status,
+      ).toBe(404);
+
+      // 7. Activate -> edit blocked -> deactivate -> archive
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/academic-sessions/${idA}/activate`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app)
+            .patch(`/api/v1/school/academic-sessions/${idA}`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+            .send({ name: 'Cannot Edit Active' })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/academic-sessions/${idA}/deactivate`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app)
+            .post(`/api/v1/school/academic-sessions/${idA}/archive`)
+            .set('Cookie', cookieA)
+            .set(mutHeaders)
+        ).status,
+      ).toBe(200);
+    } finally {
+      await db.delete(sessions).where(eq(sessions.userId, ownerA.id));
+      await db.delete(sessions).where(eq(sessions.userId, ownerB.id));
+    }
+  });
+});

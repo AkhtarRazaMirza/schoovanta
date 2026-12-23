@@ -1,0 +1,2 @@
+ALTER TABLE "academic_sessions" DROP CONSTRAINT "academic_session_date_range_check";--> statement-breakpoint
+ALTER TABLE "academic_sessions" ADD CONSTRAINT "academic_session_april_march_check" CHECK (extract(month from "academic_sessions"."starts_on") = 4 AND extract(day from "academic_sessions"."starts_on") = 1 AND "academic_sessions"."ends_on" = ("academic_sessions"."starts_on" + interval '1 year' - interval '1 day')::date);

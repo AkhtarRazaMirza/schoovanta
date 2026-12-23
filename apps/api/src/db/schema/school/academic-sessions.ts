@@ -22,6 +22,9 @@ export const academicSessions = pgTable(
     }),
     uniqueIndex('academic_session_name_unique').on(t.institutionId, t.name),
     uniqueIndex('academic_session_tenant_id_unique').on(t.institutionId, t.id),
-    check('academic_session_date_range_check', sql`${t.endsOn} >= ${t.startsOn}`),
+    check(
+      'academic_session_april_march_check',
+      sql`extract(month from ${t.startsOn}) = 4 AND extract(day from ${t.startsOn}) = 1 AND ${t.endsOn} = (${t.startsOn} + interval '1 year' - interval '1 day')::date`,
+    ),
   ],
 );
