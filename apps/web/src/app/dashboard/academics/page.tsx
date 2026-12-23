@@ -34,6 +34,9 @@ export default function AcademicsPage() {
   const [sessionName, setSessionName] = useState('');
   const [startsOn, setStartsOn] = useState('');
   const [endsOn, setEndsOn] = useState('');
+  const [editSessionName, setEditSessionName] = useState('');
+  const [editStartsOn, setEditStartsOn] = useState('');
+  const [editEndsOn, setEditEndsOn] = useState('');
   const [className, setClassName] = useState('');
   const [sortOrder, setSortOrder] = useState('0');
   const [sectionsEnabled, setSectionsEnabled] = useState(true);
@@ -148,6 +151,40 @@ export default function AcademicsPage() {
     }
   }
 
+  const selectedSessionRecord = sessions.find((session) => session.id === selectedSession);
+
+  function selectSession(session: Session) {
+    setSelectedSession(session.id);
+    setEditSessionName(session.name);
+    setEditStartsOn(session.startsOn);
+    setEditEndsOn(session.endsOn);
+  }
+
+  function suggestAcademicYearEnd(start: string): string {
+    if (!/^\d{4}-04-01$/.test(start)) return '';
+    return `${Number(start.slice(0, 4)) + 1}-03-31`;
+  }
+
+  async function runSessionLifecycle(
+    session: Session,
+    action: 'activate' | 'deactivate' | 'archive',
+  ) {
+    const confirmMessages: Record<typeof action, string> = {
+      activate: `Activate academic session "${session.name}" (${session.startsOn} to ${session.endsOn})? Only one session can be active at a time.`,
+      deactivate: `Complete/deactivate active academic session "${session.name}"?`,
+      archive: `Archive completed academic session "${session.name}"? Archived sessions remain read-only.`,
+    };
+    if (typeof window !== 'undefined' && !window.confirm(confirmMessages[action])) return;
+    await runAction(async () => {
+      const updated = await request<Session>(
+        `school/academic-sessions/${session.id}/${action}`,
+        'POST',
+      );
+      await loadSessions();
+      await loadClasses(updated.id);
+    }, `Academic session ${action}d.`);
+  }
+
   async function signOut() {
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
     try {
@@ -216,7 +253,7 @@ export default function AcademicsPage() {
                   type="button"
                   key={session.id}
                   className={`${styles.session} ${selectedSession === session.id ? styles.selected : ''}`}
-                  onClick={() => setSelectedSession(session.id)}
+                  onClick={() => selectSession(session)}
                 >
                   <span>
                     <strong>{session.name}</strong>
@@ -261,16 +298,21 @@ export default function AcademicsPage() {
                 />
               </label>
               <label>
-                Starts on
+                Starts on (April 1)
                 <input
                   required
                   type="date"
                   value={startsOn}
-                  onChange={(event) => setStartsOn(event.target.value)}
+                  onChange={(event) => {
+                    const nextStart = event.target.value;
+                    setStartsOn(nextStart);
+                    const suggestedEnd = suggestAcademicYearEnd(nextStart);
+                    if (suggestedEnd) setEndsOn(suggestedEnd);
+                  }}
                 />
               </label>
               <label>
-                Ends on
+                Ends on (March 31)
                 <input
                   required
                   type="date"
@@ -283,6 +325,100 @@ export default function AcademicsPage() {
                 Create session
               </button>
             </form>
+          ) : null}
+          {canManageSessions && selectedSessionRecord ? (
+            <div style={{ marginTop: '16px', display: 'grid', gap: '12px' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                <strong>Selected: {selectedSessionRecord.name}</strong>
+                <span className={styles.status}>{selectedSessionRecord.status}</span>
+                {selectedSessionRecord.status === 'planned' ? (
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    disabled={busy}
+                    onClick={() => void runSessionLifecycle(selectedSessionRecord, 'activate')}
+                  >
+                    Activate session
+                  </button>
+                ) : null}
+                {selectedSessionRecord.status === 'active' ? (
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    disabled={busy}
+                    onClick={() => void runSessionLifecycle(selectedSessionRecord, 'deactivate')}
+                  >
+                    Complete / Deactivate
+                  </button>
+                ) : null}
+                {selectedSessionRecord.status === 'completed' ? (
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    disabled={busy}
+                    onClick={() => void runSessionLifecycle(selectedSessionRecord, 'archive')}
+                  >
+                    Archive session
+                  </button>
+                ) : null}
+              </div>
+              {selectedSessionRecord.status === 'planned' ? (
+                <form
+                  className={styles.form}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void runAction(async () => {
+                      await request<Session>(
+                        `school/academic-sessions/${selectedSessionRecord.id}`,
+                        'PATCH',
+                        {
+                          name: editSessionName || selectedSessionRecord.name,
+                          startsOn: editStartsOn || selectedSessionRecord.startsOn,
+                          endsOn: editEndsOn || selectedSessionRecord.endsOn,
+                        },
+                      );
+                      await loadSessions();
+                    }, 'Planned academic session updated.');
+                  }}
+                >
+                  <label>
+                    Edit planned name
+                    <input
+                      required
+                      maxLength={80}
+                      value={editSessionName || selectedSessionRecord.name}
+                      onChange={(event) => setEditSessionName(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Edit starts on
+                    <input
+                      required
+                      type="date"
+                      value={editStartsOn || selectedSessionRecord.startsOn}
+                      onChange={(event) => {
+                        const nextStart = event.target.value;
+                        setEditStartsOn(nextStart);
+                        const suggestedEnd = suggestAcademicYearEnd(nextStart);
+                        if (suggestedEnd) setEditEndsOn(suggestedEnd);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    Edit ends on
+                    <input
+                      required
+                      type="date"
+                      value={editEndsOn || selectedSessionRecord.endsOn}
+                      onChange={(event) => setEditEndsOn(event.target.value)}
+                    />
+                  </label>
+                  <button className={styles.primary} disabled={busy}>
+                    Save planned session
+                  </button>
+                </form>
+              ) : null}
+            </div>
           ) : null}
         </section>
 

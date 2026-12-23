@@ -122,7 +122,7 @@ export interface SchoolRepository {
     endsOn?: string;
   }): Promise<
     | { ok: true; session: AcademicSessionRecord }
-    | { ok: false; reason: 'not_found' | 'not_planned' }
+    | { ok: false; reason: 'not_found' | 'not_planned' | 'invalid_date_range' }
   >;
   transitionAcademicSession?(input: {
     institutionId: string;

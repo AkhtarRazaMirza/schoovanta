@@ -13,6 +13,7 @@ import {
   studentEnrollments,
   studentPlacements,
 } from '../../db/schema.js';
+import { isValidAcademicYearRange } from './academic-session-validation.js';
 import type { SchoolRepository } from './types.js';
 
 export const schoolRepository: SchoolRepository = {
@@ -404,6 +405,11 @@ export const schoolRepository: SchoolRepository = {
       if (!existing) return { ok: false as const, reason: 'not_found' as const };
       if (existing.status !== 'planned') {
         return { ok: false as const, reason: 'not_planned' as const };
+      }
+      const effectiveStartsOn = startsOn ?? existing.startsOn;
+      const effectiveEndsOn = endsOn ?? existing.endsOn;
+      if (!isValidAcademicYearRange(effectiveStartsOn, effectiveEndsOn)) {
+        return { ok: false as const, reason: 'invalid_date_range' as const };
       }
       const [updated] = await tx
         .update(academicSessions)

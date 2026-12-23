@@ -10,6 +10,7 @@ import {
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
 import { schoolRepository } from './repository.js';
+import { isValidAcademicYearRange } from './academic-session-validation.js';
 import { institutionSettingsPatchSchema } from './settings-validation.js';
 import type { SchoolRepository } from './types.js';
 
@@ -37,12 +38,14 @@ const createSectionSchema = z
 const createAcademicSessionSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
-    startsOn: z.iso.date(),
+    startsOn: z.iso.date().refine((value) => value.endsWith('-04-01'), {
+      message: 'Academic year must start on April 1 (YYYY-04-01).',
+    }),
     endsOn: z.iso.date(),
   })
   .strict()
-  .refine((value) => value.endsOn >= value.startsOn, {
-    message: 'endsOn must be on or after startsOn.',
+  .refine((value) => isValidAcademicYearRange(value.startsOn, value.endsOn), {
+    message: 'Academic years must run from April 1 to March 31 of the following year.',
     path: ['endsOn'],
   });
 
@@ -166,6 +169,15 @@ export function createSchoolRouter(
             409,
             'ACADEMIC_SESSION_CONFLICT',
             'The academic session name or date range conflicts with an existing session.',
+          );
+          return;
+        }
+        if (code === '23514') {
+          sendError(
+            response,
+            400,
+            'VALIDATION_ERROR',
+            'Academic years must run from April 1 to March 31 of the following year.',
           );
           return;
         }
@@ -400,26 +412,46 @@ export function createSchoolRouter(
       const sessionId = sessionIdSchema.safeParse(request.params.sessionId);
       const parsed = z
         .object({
-          name: z.string().trim().min(3).max(80).optional(),
-          startsOn: z.iso.date().optional(),
-          endsOn: z.iso.date().optional(),
+          name: z.string().trim().min(1).max(80).optional(),
+          startsOn: z.iso
+            .date()
+            .refine((value) => value.endsWith('-04-01'), {
+              message: 'Academic year must start on April 1 (YYYY-04-01).',
+            })
+            .optional(),
+          endsOn: z.iso
+            .date()
+            .refine((value) => value.endsWith('-03-31'), {
+              message: 'Academic year must end on March 31 (YYYY-03-31).',
+            })
+            .optional(),
         })
         .strict()
+        .refine((value) => Object.keys(value).length > 0, {
+          message: 'Provide at least one academic session field to update.',
+        })
+        .refine(
+          (value) =>
+            !value.startsOn ||
+            !value.endsOn ||
+            isValidAcademicYearRange(value.startsOn, value.endsOn),
+          {
+            message: 'Academic years must run from April 1 to March 31 of the following year.',
+            path: ['endsOn'],
+          },
+        )
         .safeParse(request.body);
       if (!sessionId.success || !parsed.success) {
-        sendError(response, 400, 'VALIDATION_ERROR', 'Provide valid academic session updates.');
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid academic session updates.',
+          parsed.success
+            ? undefined
+            : parsed.error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
+        );
         return;
-      }
-      if (parsed.data.startsOn && parsed.data.endsOn) {
-        if (!parsed.data.startsOn.endsWith('-04-01') || !parsed.data.endsOn.endsWith('-03-31')) {
-          sendError(
-            response,
-            400,
-            'VALIDATION_ERROR',
-            'Academic years must follow April 1 through March 31.',
-          );
-          return;
-        }
       }
       if (!repository.updateAcademicSession) {
         sendError(response, 503, 'SCHOOL_UNAVAILABLE', 'Academic session update unavailable.');
@@ -434,6 +466,15 @@ export function createSchoolRouter(
           ...parsed.data,
         });
         if (!res.ok) {
+          if (res.reason === 'invalid_date_range') {
+            sendError(
+              response,
+              400,
+              'VALIDATION_ERROR',
+              'Academic years must run from April 1 to March 31 of the following year.',
+            );
+            return;
+          }
           sendError(
             response,
             res.reason === 'not_found' ? 404 : 409,
@@ -444,6 +485,26 @@ export function createSchoolRouter(
         }
         sendSuccess(response, res.session);
       } catch (error) {
+        const databaseError = error as { code?: string; cause?: { code?: string } };
+        const code = databaseError.code ?? databaseError.cause?.code;
+        if (code === '23505' || code === '23P01') {
+          sendError(
+            response,
+            409,
+            'ACADEMIC_SESSION_CONFLICT',
+            'The academic session name or date range conflicts with an existing session.',
+          );
+          return;
+        }
+        if (code === '23514') {
+          sendError(
+            response,
+            400,
+            'VALIDATION_ERROR',
+            'Academic years must run from April 1 to March 31 of the following year.',
+          );
+          return;
+        }
         next(error);
       }
     },
