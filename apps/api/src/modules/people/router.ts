@@ -60,6 +60,17 @@ const updateStudentSchema = z
   });
 
 const archiveStudentSchema = z.object({ effectiveDate: dateSchema }).strict();
+const guardianVerificationSchema = z
+  .object({
+    verificationMethod: z.enum([
+      'in_person',
+      'school_record',
+      'document_sighted',
+      'phone_confirmation',
+      'other_approved_process',
+    ]),
+  })
+  .strict();
 const createStaffSchema = z
   .object({
     userId: z.string().uuid().optional(),
@@ -520,7 +531,7 @@ export function createPeopleRouter(
             response,
             422,
             code,
-            'Admission and placement dates must fall within the selected academic session.',
+            'The placement start date must fall within the selected academic session.',
           );
           return;
         }
@@ -630,6 +641,48 @@ export function createPeopleRouter(
           return;
         }
         sendSuccess(response, guardians);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/students/:studentId/guardians/:relationshipId/verify',
+    ...requireSchool,
+    requirePermission('guardian.update'),
+    async (request, response, next) => {
+      const studentId = z.string().uuid().safeParse(request.params.studentId);
+      const relationshipId = z.string().uuid().safeParse(request.params.relationshipId);
+      const parsed = guardianVerificationSchema.safeParse(request.body);
+      if (!studentId.success || !relationshipId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide valid student and guardian relationship IDs and a verification method.',
+        );
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const result = await repository.verifyGuardianRelationship({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          relationshipId: relationshipId.data,
+          verificationMethod: parsed.data.verificationMethod,
+        });
+        if (!result) {
+          sendError(
+            response,
+            404,
+            'GUARDIAN_RELATIONSHIP_NOT_FOUND',
+            'Guardian relationship not found in this school.',
+          );
+          return;
+        }
+        sendSuccess(response, result);
       } catch (error) {
         next(error);
       }

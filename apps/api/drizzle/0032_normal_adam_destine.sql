@@ -1,0 +1,2 @@
+ALTER TABLE "guardian_relationships" ADD COLUMN "verification_method" varchar(40);--> statement-breakpoint
+ALTER TABLE "guardian_relationships" ADD CONSTRAINT "guardian_relationship_verification_method_check" CHECK (verification_method IS NULL OR verification_method IN ('in_person', 'school_record', 'document_sighted', 'phone_confirmation', 'other_approved_process'));

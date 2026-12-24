@@ -98,7 +98,11 @@ export const SCHOOL_PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   ],
   ['guardian.read', 'Read guardian contact records.', 'explicit_resource'],
   ['guardian.create', 'Create guardian contact records.', 'institution'],
-  ['guardian.update', 'Update guardian contact records.', 'institution'],
+  [
+    'guardian.update',
+    'Update guardian contact records and verify guardian relationships.',
+    'institution',
+  ],
   ['staff.read', 'Read staff records.', 'institution'],
   ['staff.create', 'Create staff records.', 'institution'],
   ['staff.update', 'Update staff records.', 'institution'],

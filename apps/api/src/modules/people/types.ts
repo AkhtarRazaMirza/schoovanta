@@ -174,10 +174,41 @@ export interface GuardianDetailItem {
   relationship: string;
   isPrimary: boolean;
   verifiedAt: Date | null;
+  verificationMethod:
+    | 'in_person'
+    | 'school_record'
+    | 'document_sighted'
+    | 'phone_confirmation'
+    | 'other_approved_process'
+    | null;
+  verifiedByUserId: string | null;
   id: string;
   fullName: string;
   phone: string | null;
   email: string | null;
+}
+
+export type GuardianVerificationMethod =
+  | 'in_person'
+  | 'school_record'
+  | 'document_sighted'
+  | 'phone_confirmation'
+  | 'other_approved_process';
+
+export interface VerifyGuardianRelationshipInput {
+  institutionId: string;
+  actorUserId: string;
+  studentId: string;
+  relationshipId: string;
+  verificationMethod: GuardianVerificationMethod;
+}
+
+export interface GuardianVerificationResult {
+  relationshipId: string;
+  verifiedAt: Date;
+  verifiedByUserId: string | null;
+  verificationMethod: GuardianVerificationMethod | null;
+  alreadyVerified: boolean;
 }
 
 export interface StudentDetailResult {
@@ -329,6 +360,9 @@ export interface PeopleRepository {
     institutionId: string,
     studentId: string,
   ): Promise<GuardianDetailItem[] | undefined>;
+  verifyGuardianRelationship(
+    input: VerifyGuardianRelationshipInput,
+  ): Promise<GuardianVerificationResult | undefined>;
   attachGuardian(input: AttachGuardianInput): Promise<AttachedGuardianResult | undefined>;
   updateStudent(input: UpdateStudentInput): Promise<UpdatedStudentResult | undefined>;
   archiveStudent(input: ArchiveStudentInput): Promise<ArchivedStudentResult | undefined>;
