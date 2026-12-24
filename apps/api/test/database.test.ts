@@ -2917,15 +2917,13 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
         .set('Cookie', cookieA);
       expect(recoveryA.status).toBe(403);
       expect(recoveryA.body.error?.code).toBe('RECOVERY_WORKSPACE_UNAVAILABLE');
-      expect(
-        (
-          await request(app)
-            .post(`/api/v1/institutions/memberships/${memB.id}/status`)
-            .set('Cookie', cookieA)
-            .set(mutHeaders)
-            .send({ action: 'suspend', reason: 'Cross-tenant test' })
-        ).status,
-      ).toBe(403);
+      const crossTenantMembershipStatus = await request(app)
+        .post(`/api/v1/institutions/memberships/${memB.id}/status`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ action: 'suspend', reason: 'Cross-tenant test' });
+      expect(crossTenantMembershipStatus.status).toBe(404);
+      expect(crossTenantMembershipStatus.body.error?.code).toBe('MEMBERSHIP_NOT_FOUND');
       expect(
         await institutionsRepository.updateMembershipStatus({
           actorUserId: ownerA.id,
@@ -4482,6 +4480,368 @@ describe('Day 10 PG 17 Classes, Offerings, Sections & Historical Integrity', () 
     } finally {
       await db.delete(sessions).where(eq(sessions.userId, ownerA.id));
       await db.delete(sessions).where(eq(sessions.userId, ownerB.id));
+    }
+  });
+});
+
+describe('Day 11 PostgreSQL staff invitation and membership lifecycle', () => {
+  it('enforces invitation replacement/reissue, tenant-scoped membership listing, session invalidation, and safe staff archive', async () => {
+    const { randomUUID } = await import('node:crypto');
+    const { and, eq } = await import('drizzle-orm');
+    const { peopleRepository } = await import('../src/modules/people/repository.js');
+    const { institutionsRepository } = await import('../src/modules/institutions/repository.js');
+    const {
+      auditEvents,
+      emailDeliveryOutbox,
+      institutionInvitations,
+      institutionMemberships,
+      institutionOwnerSeats,
+      institutions,
+      membershipRoles,
+      sessions,
+      staff,
+      users,
+    } = await import('../src/db/schema.js');
+
+    const suffix = Date.now();
+    const now = new Date();
+    const [owner, teacher, accountant, tenantBUser] = await db
+      .insert(users)
+      .values([
+        {
+          email: `d11-owner-${suffix}@schoovanta.test`,
+          fullName: 'Day 11 Owner',
+          passwordHash: 'test-hash',
+        },
+        {
+          email: `d11-teacher-${suffix}@schoovanta.test`,
+          fullName: 'Day 11 Teacher',
+          passwordHash: 'test-hash',
+        },
+        {
+          email: `d11-accountant-${suffix}@schoovanta.test`,
+          fullName: 'Day 11 Accountant',
+          passwordHash: 'test-hash',
+        },
+        {
+          email: `d11-tenant-b-${suffix}@schoovanta.test`,
+          fullName: 'Tenant B User',
+          passwordHash: 'test-hash',
+        },
+      ])
+      .returning({ id: users.id });
+    const [institutionA, institutionB] = await db
+      .insert(institutions)
+      .values([
+        { name: `Day 11 Institution A ${suffix}`, slug: `d11-a-${suffix}`, status: 'active' },
+        { name: `Day 11 Institution B ${suffix}`, slug: `d11-b-${suffix}`, status: 'active' },
+      ])
+      .returning({ id: institutions.id });
+
+    const [ownerMembership, teacherMembership, accountantMembership, tenantBMembership] = await db
+      .insert(institutionMemberships)
+      .values([
+        { institutionId: institutionA.id, userId: owner.id, status: 'active', joinedAt: now },
+        { institutionId: institutionA.id, userId: teacher.id, status: 'active', joinedAt: now },
+        { institutionId: institutionA.id, userId: accountant.id, status: 'active', joinedAt: now },
+        { institutionId: institutionB.id, userId: tenantBUser.id, status: 'active', joinedAt: now },
+      ])
+      .returning({
+        id: institutionMemberships.id,
+        institutionId: institutionMemberships.institutionId,
+      });
+
+    const ownerMembershipId = ownerMembership.id;
+    const teacherMembershipId = teacherMembership.id;
+    const accountantMembershipId = accountantMembership.id;
+    const tenantBMembershipId = tenantBMembership.id;
+
+    await db.insert(membershipRoles).values([
+      { institutionId: institutionA.id, membershipId: ownerMembershipId, role: 'school_owner' },
+      { institutionId: institutionA.id, membershipId: teacherMembershipId, role: 'teacher' },
+      { institutionId: institutionA.id, membershipId: accountantMembershipId, role: 'accountant' },
+      { institutionId: institutionB.id, membershipId: tenantBMembershipId, role: 'school_owner' },
+    ]);
+    await db.insert(institutionOwnerSeats).values({
+      institutionId: institutionA.id,
+      seatNumber: 1,
+      userId: owner.id,
+      membershipId: ownerMembershipId,
+      status: 'active',
+    });
+
+    const [teacherSession] = await db
+      .insert(sessions)
+      .values({
+        userId: teacher.id,
+        activeInstitutionId: institutionA.id,
+        tokenHash: `d11-teacher-session-${suffix}`,
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+      })
+      .returning({ id: sessions.id });
+    const [accountantSession] = await db
+      .insert(sessions)
+      .values({
+        userId: accountant.id,
+        activeInstitutionId: institutionA.id,
+        tokenHash: `d11-accountant-session-${suffix}`,
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+      })
+      .returning({ id: sessions.id });
+    const [ownerSession] = await db
+      .insert(sessions)
+      .values({
+        userId: owner.id,
+        activeInstitutionId: institutionA.id,
+        tokenHash: `d11-owner-session-${suffix}`,
+        expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+      })
+      .returning({ id: sessions.id });
+
+    const [teacherStaff] = await db
+      .insert(staff)
+      .values({
+        institutionId: institutionA.id,
+        userId: teacher.id,
+        fullName: 'Day 11 Teacher',
+        designation: 'Teacher',
+      })
+      .returning({ id: staff.id });
+    const [ownerStaff] = await db
+      .insert(staff)
+      .values({
+        institutionId: institutionA.id,
+        userId: owner.id,
+        fullName: 'Day 11 Owner',
+        designation: 'School Owner',
+      })
+      .returning({ id: staff.id });
+
+    const invitationId = randomUUID();
+    const reissuedInvitationId = randomUUID();
+    const encryptedOutbox = {
+      keyVersion: 'test-v1',
+      ciphertext: 'test-ciphertext',
+      iv: 'test-iv',
+      authTag: 'test-auth-tag',
+    };
+
+    try {
+      const createdInvitation = await peopleRepository.inviteStaffMember!({
+        institutionId: institutionA.id,
+        actorUserId: owner.id,
+        invitedEmail: `d11-invite-${suffix}@schoovanta.test`,
+        intendedRole: 'teacher',
+        invitationId,
+        tokenHash: 'a'.repeat(64),
+        encryptedOutbox,
+        providerIdempotencyKey: `d11-invite-outbox-${suffix}`,
+        now,
+      });
+      expect(createdInvitation.invitationId).toBe(invitationId);
+
+      const listedInvitations = await peopleRepository.listStaffInvitations!(institutionA.id, now);
+      expect(listedInvitations).toContainEqual(
+        expect.objectContaining({ id: invitationId, status: 'pending', intendedRole: 'teacher' }),
+      );
+      expect(await peopleRepository.listStaffInvitations!(institutionB.id, now)).toHaveLength(0);
+
+      expect(
+        await peopleRepository.revokeStaffInvitation!({
+          institutionId: institutionA.id,
+          actorUserId: owner.id,
+          invitationId,
+          now,
+        }),
+      ).toBe('revoked');
+
+      const reissued = await peopleRepository.reissueStaffInvitation!({
+        institutionId: institutionA.id,
+        actorUserId: owner.id,
+        invitationId,
+        newInvitationId: reissuedInvitationId,
+        tokenHash: 'b'.repeat(64),
+        encryptedOutbox: { ...encryptedOutbox, ciphertext: 'reissued-ciphertext' },
+        providerIdempotencyKey: `d11-reissued-outbox-${suffix}`,
+        now: new Date(now.getTime() + 1_000),
+      });
+      expect(reissued).toEqual({ ok: true, invitationId: reissuedInvitationId });
+
+      const [oldInvitation] = await db
+        .select({ revokedAt: institutionInvitations.revokedAt })
+        .from(institutionInvitations)
+        .where(eq(institutionInvitations.id, invitationId));
+      expect(oldInvitation.revokedAt).not.toBeNull();
+      const [newOutbox] = await db
+        .select({ invitationId: emailDeliveryOutbox.invitationId })
+        .from(emailDeliveryOutbox)
+        .where(eq(emailDeliveryOutbox.invitationId, reissuedInvitationId));
+      expect(newOutbox.invitationId).toBe(reissuedInvitationId);
+
+      const membershipsA = await institutionsRepository.listMemberships(institutionA.id);
+      const membershipsB = await institutionsRepository.listMemberships(institutionB.id);
+      expect(membershipsA.map((row) => row.id)).toEqual(
+        expect.arrayContaining([ownerMembershipId, teacherMembershipId, accountantMembershipId]),
+      );
+      expect(membershipsA.map((row) => row.id)).not.toContain(tenantBMembershipId);
+      expect(membershipsB.map((row) => row.id)).toEqual([tenantBMembershipId]);
+
+      const suspended = await institutionsRepository.updateMembershipStatus({
+        actorUserId: owner.id,
+        institutionId: institutionA.id,
+        membershipId: accountantMembershipId,
+        action: 'suspend',
+        reason: 'Day 11 database integration test',
+        now,
+      });
+      expect(suspended).toMatchObject({ ok: true, membershipStatus: 'suspended' });
+      const [suspendedSession] = await db
+        .select({ activeInstitutionId: sessions.activeInstitutionId })
+        .from(sessions)
+        .where(eq(sessions.id, accountantSession.id));
+      expect(suspendedSession.activeInstitutionId).toBeNull();
+
+      const reactivated = await institutionsRepository.updateMembershipStatus({
+        actorUserId: owner.id,
+        institutionId: institutionA.id,
+        membershipId: accountantMembershipId,
+        action: 'reactivate',
+        reason: 'Day 11 reactivation integration test',
+        now: new Date(now.getTime() + 2_000),
+      });
+      expect(reactivated).toMatchObject({ ok: true, membershipStatus: 'active' });
+
+      const revokedSessionId = randomUUID();
+      const [newAccountantSession] = await db
+        .insert(sessions)
+        .values({
+          id: revokedSessionId,
+          userId: accountant.id,
+          activeInstitutionId: institutionA.id,
+          tokenHash: `d11-accountant-session-revoke-${suffix}`,
+          expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+        })
+        .returning({ id: sessions.id });
+      const revoked = await institutionsRepository.updateMembershipStatus({
+        actorUserId: owner.id,
+        institutionId: institutionA.id,
+        membershipId: accountantMembershipId,
+        action: 'revoke',
+        reason: 'Day 11 terminal revocation integration test',
+        now: new Date(now.getTime() + 3_000),
+      });
+      expect(revoked).toMatchObject({ ok: true, membershipStatus: 'revoked' });
+      const [revokedSession] = await db
+        .select({ activeInstitutionId: sessions.activeInstitutionId })
+        .from(sessions)
+        .where(eq(sessions.id, newAccountantSession.id));
+      expect(revokedSession.activeInstitutionId).toBeNull();
+      const [revokedRole] = await db
+        .select({ revokedAt: membershipRoles.revokedAt })
+        .from(membershipRoles)
+        .where(
+          and(
+            eq(membershipRoles.institutionId, institutionA.id),
+            eq(membershipRoles.membershipId, accountantMembershipId),
+          ),
+        );
+      expect(revokedRole.revokedAt).not.toBeNull();
+
+      const archived = await peopleRepository.archiveStaff({
+        institutionId: institutionA.id,
+        actorUserId: owner.id,
+        staffId: teacherStaff.id,
+        effectiveDate: '2026-12-24',
+      });
+      expect(archived.employmentStatus).toBe('inactive');
+      const [teacherMembershipAfterArchive] = await db
+        .select({ status: institutionMemberships.status })
+        .from(institutionMemberships)
+        .where(eq(institutionMemberships.id, teacherMembershipId));
+      expect(teacherMembershipAfterArchive.status).toBe('suspended');
+      const [teacherSessionAfterArchive] = await db
+        .select({ activeInstitutionId: sessions.activeInstitutionId })
+        .from(sessions)
+        .where(eq(sessions.id, teacherSession.id));
+      expect(teacherSessionAfterArchive.activeInstitutionId).toBeNull();
+      const [teacherRoleAfterArchive] = await db
+        .select({ revokedAt: membershipRoles.revokedAt })
+        .from(membershipRoles)
+        .where(
+          and(
+            eq(membershipRoles.institutionId, institutionA.id),
+            eq(membershipRoles.membershipId, teacherMembershipId),
+          ),
+        );
+      expect(teacherRoleAfterArchive.revokedAt).toBeNull();
+
+      await expect(
+        peopleRepository.archiveStaff({
+          institutionId: institutionA.id,
+          actorUserId: owner.id,
+          staffId: ownerStaff.id,
+          effectiveDate: '2026-12-24',
+        }),
+      ).rejects.toMatchObject({ code: 'STAFF_OWNER_SEAT_ARCHIVE_BLOCKED' });
+      const [ownerStaffAfterBlockedArchive] = await db
+        .select({ employmentStatus: staff.employmentStatus })
+        .from(staff)
+        .where(eq(staff.id, ownerStaff.id));
+      expect(ownerStaffAfterBlockedArchive.employmentStatus).toBe('active');
+      const [ownerSessionAfterBlockedArchive] = await db
+        .select({ activeInstitutionId: sessions.activeInstitutionId })
+        .from(sessions)
+        .where(eq(sessions.id, ownerSession.id));
+      expect(ownerSessionAfterBlockedArchive.activeInstitutionId).toBe(institutionA.id);
+
+      const day11Audit = await db
+        .select({ action: auditEvents.action })
+        .from(auditEvents)
+        .where(eq(auditEvents.institutionId, institutionA.id));
+      expect(day11Audit.map((row) => row.action)).toEqual(
+        expect.arrayContaining([
+          'people.staff.invited',
+          'people.staff.invitation_revoked',
+          'people.staff.invitation_reissued',
+          'membership.suspended',
+          'membership.active',
+          'membership.revoked',
+          'staff.archive',
+        ]),
+      );
+    } finally {
+      await db
+        .delete(emailDeliveryOutbox)
+        .where(and(eq(emailDeliveryOutbox.invitationId, invitationId)));
+      await db
+        .delete(emailDeliveryOutbox)
+        .where(eq(emailDeliveryOutbox.invitationId, reissuedInvitationId));
+      await db.delete(institutionInvitations).where(eq(institutionInvitations.id, invitationId));
+      await db
+        .delete(institutionInvitations)
+        .where(eq(institutionInvitations.id, reissuedInvitationId));
+      await db.delete(auditEvents).where(eq(auditEvents.institutionId, institutionA.id));
+      await db.delete(staff).where(eq(staff.institutionId, institutionA.id));
+      await db.delete(sessions).where(eq(sessions.userId, owner.id));
+      await db.delete(sessions).where(eq(sessions.userId, teacher.id));
+      await db.delete(sessions).where(eq(sessions.userId, accountant.id));
+      await db
+        .delete(institutionOwnerSeats)
+        .where(eq(institutionOwnerSeats.institutionId, institutionA.id));
+      await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, institutionA.id));
+      await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, institutionB.id));
+      await db
+        .delete(institutionMemberships)
+        .where(eq(institutionMemberships.institutionId, institutionA.id));
+      await db
+        .delete(institutionMemberships)
+        .where(eq(institutionMemberships.institutionId, institutionB.id));
+      await db.delete(institutions).where(eq(institutions.id, institutionA.id));
+      await db.delete(institutions).where(eq(institutions.id, institutionB.id));
+      await db.delete(users).where(eq(users.id, owner.id));
+      await db.delete(users).where(eq(users.id, teacher.id));
+      await db.delete(users).where(eq(users.id, accountant.id));
+      await db.delete(users).where(eq(users.id, tenantBUser.id));
     }
   });
 });

@@ -140,6 +140,7 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
   it('rejects identical owner emails and missing fresh MFA on POST /platform/institutions', async () => {
     const authRepo = createAuthRepoMock();
     const instRepo: InstitutionsRepository = {
+      listMemberships: vi.fn(async () => []),
       createOnboardingInstitution: vi.fn(async () => ({
         ok: true as const,
         institutionId: 'inst-1',
@@ -248,6 +249,7 @@ describe('Day 5 DEC-059 Global Login, Workspace Selection & DEC-042/044 Allow/De
     });
 
     const instRepo: InstitutionsRepository = {
+      listMemberships: vi.fn(async () => []),
       createOnboardingInstitution: vi.fn(async () => ({
         ok: true as const,
         institutionId: '33333333-3333-4333-8333-333333333333',

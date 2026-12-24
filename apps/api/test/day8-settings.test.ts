@@ -103,6 +103,7 @@ function createSchoolRepo(): SchoolRepository {
 
 function createInstitutionsRepo(): InstitutionsRepository {
   return {
+    listMemberships: vi.fn(async () => []),
     createOnboardingInstitution: vi.fn(),
     listMyWorkspaces: vi.fn(async () => []),
     getOnboardingStatus: vi.fn(async () => ({

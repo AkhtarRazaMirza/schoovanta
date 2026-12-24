@@ -11,11 +11,50 @@ import {
   institutionSettings,
   membershipRoles,
   platformAuditEvents,
+  sessions,
+  users,
 } from '../../db/schema.js';
 import { INVITATION_TTL_MS } from '../auth/invitations.js';
 import type { InstitutionsRepository, WorkspaceSummary } from './types.js';
 
 export const institutionsRepository: InstitutionsRepository = {
+  async listMemberships(institutionId) {
+    const memberships = await db
+      .select({
+        id: institutionMemberships.id,
+        userId: institutionMemberships.userId,
+        email: users.email,
+        fullName: users.fullName,
+        status: institutionMemberships.status,
+        joinedAt: institutionMemberships.joinedAt,
+      })
+      .from(institutionMemberships)
+      .innerJoin(users, eq(users.id, institutionMemberships.userId))
+      .where(eq(institutionMemberships.institutionId, institutionId))
+      .orderBy(asc(users.fullName));
+    if (!memberships.length) return [];
+    const roles = await db
+      .select({
+        membershipId: membershipRoles.membershipId,
+        role: membershipRoles.role,
+      })
+      .from(membershipRoles)
+      .where(
+        and(
+          eq(membershipRoles.institutionId, institutionId),
+          inArray(
+            membershipRoles.membershipId,
+            memberships.map((row) => row.id),
+          ),
+          isNull(membershipRoles.revokedAt),
+        ),
+      );
+    return memberships.map((membership) => ({
+      ...membership,
+      roles: roles.filter((role) => role.membershipId === membership.id).map((role) => role.role),
+    }));
+  },
+
   async createOnboardingInstitution(input) {
     return withPgSerializationRetry(() =>
       db.transaction(async (tx) => {
@@ -395,6 +434,18 @@ export const institutionsRepository: InstitutionsRepository = {
             revokedAt: nextStatus === 'revoked' ? input.now : null,
           })
           .where(eq(institutionMemberships.id, membership.id));
+
+        if (nextStatus === 'suspended' || nextStatus === 'revoked') {
+          await tx
+            .update(sessions)
+            .set({ activeInstitutionId: null })
+            .where(
+              and(
+                eq(sessions.userId, membership.userId),
+                eq(sessions.activeInstitutionId, input.institutionId),
+              ),
+            );
+        }
 
         if (nextStatus === 'revoked') {
           await tx

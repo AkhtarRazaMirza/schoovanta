@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gte, ilike, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
+import { suspendMembershipForStaffArchive } from '../institutions/staff-membership-lifecycle.js';
 import {
   academicSessions,
   auditEvents,
@@ -204,7 +205,7 @@ export const peopleRepository: PeopleRepository = {
   async archiveStaff(input) {
     return db.transaction(async (transaction) => {
       const [record] = await transaction
-        .select({ id: staff.id, employmentStatus: staff.employmentStatus })
+        .select({ id: staff.id, userId: staff.userId, employmentStatus: staff.employmentStatus })
         .from(staff)
         .where(and(eq(staff.institutionId, input.institutionId), eq(staff.id, input.staffId)))
         .for('update')
@@ -230,6 +231,14 @@ export const peopleRepository: PeopleRepository = {
         throw Object.assign(new Error('Future assignments exist'), {
           code: 'STAFF_FUTURE_ASSIGNMENTS',
         });
+      if (record.userId) {
+        await suspendMembershipForStaffArchive(transaction, {
+          institutionId: input.institutionId,
+          userId: record.userId,
+          actorUserId: input.actorUserId,
+          now: new Date(),
+        });
+      }
       await transaction
         .update(teacherAssignments)
         .set({ endsOn: input.effectiveDate })
@@ -1067,10 +1076,183 @@ export const peopleRepository: PeopleRepository = {
     });
   },
 
+  async listStaffInvitations(institutionId, now) {
+    const rows = await db
+      .select({
+        id: institutionInvitations.id,
+        invitedEmail: institutionInvitations.invitedEmail,
+        intendedRole: institutionInvitations.intendedRole,
+        createdAt: institutionInvitations.createdAt,
+        expiresAt: institutionInvitations.expiresAt,
+        acceptedAt: institutionInvitations.acceptedAt,
+        revokedAt: institutionInvitations.revokedAt,
+      })
+      .from(institutionInvitations)
+      .where(
+        and(
+          eq(institutionInvitations.institutionId, institutionId),
+          ne(institutionInvitations.intendedRole, 'school_owner'),
+        ),
+      )
+      .orderBy(desc(institutionInvitations.createdAt));
+    return rows.map((row) => ({
+      ...row,
+      status: row.acceptedAt
+        ? ('accepted' as const)
+        : row.revokedAt
+          ? ('revoked' as const)
+          : row.expiresAt <= now
+            ? ('expired' as const)
+            : ('pending' as const),
+    }));
+  },
+
+  async revokeStaffInvitation(input) {
+    return db.transaction(async (tx) => {
+      const [invitation] = await tx
+        .select({
+          id: institutionInvitations.id,
+          acceptedAt: institutionInvitations.acceptedAt,
+          revokedAt: institutionInvitations.revokedAt,
+          expiresAt: institutionInvitations.expiresAt,
+        })
+        .from(institutionInvitations)
+        .where(
+          and(
+            eq(institutionInvitations.id, input.invitationId),
+            eq(institutionInvitations.institutionId, input.institutionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!invitation) return 'not_found' as const;
+      if (invitation.acceptedAt || invitation.revokedAt || invitation.expiresAt <= input.now)
+        return 'not_pending' as const;
+      await tx
+        .update(institutionInvitations)
+        .set({ revokedAt: input.now })
+        .where(eq(institutionInvitations.id, invitation.id));
+      await tx.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'people.staff.invitation_revoked',
+        resourceType: 'institution_invitation',
+        resourceId: invitation.id,
+        metadata: {},
+      });
+      return 'revoked' as const;
+    });
+  },
+
+  async reissueStaffInvitation(input) {
+    return db.transaction(async (tx) => {
+      const [invitation] = await tx
+        .select({
+          id: institutionInvitations.id,
+          invitedEmail: institutionInvitations.invitedEmail,
+          intendedRole: institutionInvitations.intendedRole,
+          acceptedAt: institutionInvitations.acceptedAt,
+          revokedAt: institutionInvitations.revokedAt,
+          expiresAt: institutionInvitations.expiresAt,
+        })
+        .from(institutionInvitations)
+        .where(
+          and(
+            eq(institutionInvitations.id, input.invitationId),
+            eq(institutionInvitations.institutionId, input.institutionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!invitation) return { ok: false as const, reason: 'not_found' as const };
+      if (invitation.acceptedAt) return { ok: false as const, reason: 'accepted' as const };
+      if (!invitation.revokedAt && invitation.expiresAt > input.now)
+        return { ok: false as const, reason: 'pending' as const };
+
+      const [activePending] = await tx
+        .select({ id: institutionInvitations.id })
+        .from(institutionInvitations)
+        .where(
+          and(
+            eq(institutionInvitations.institutionId, input.institutionId),
+            eq(institutionInvitations.invitedEmail, invitation.invitedEmail),
+            eq(institutionInvitations.intendedRole, invitation.intendedRole),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+            gt(institutionInvitations.expiresAt, input.now),
+          ),
+        )
+        .limit(1);
+      if (activePending) return { ok: false as const, reason: 'pending' as const };
+
+      const replaced = await tx
+        .update(institutionInvitations)
+        .set({ revokedAt: input.now })
+        .where(
+          and(
+            eq(institutionInvitations.institutionId, input.institutionId),
+            eq(institutionInvitations.invitedEmail, invitation.invitedEmail),
+            eq(institutionInvitations.intendedRole, invitation.intendedRole),
+            isNull(institutionInvitations.acceptedAt),
+            isNull(institutionInvitations.revokedAt),
+          ),
+        )
+        .returning({ id: institutionInvitations.id });
+      for (const previous of replaced) {
+        await tx.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'people.staff.invitation_replaced',
+          resourceType: 'institution_invitation',
+          resourceId: previous.id,
+          metadata: { replacementInvitationId: input.newInvitationId },
+        });
+      }
+
+      const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000);
+      const [created] = await tx
+        .insert(institutionInvitations)
+        .values({
+          id: input.newInvitationId,
+          institutionId: input.institutionId,
+          invitedEmail: invitation.invitedEmail,
+          intendedRole: invitation.intendedRole,
+          tokenHash: input.tokenHash,
+          expiresAt,
+          createdByUserId: input.actorUserId,
+          createdAt: input.now,
+        })
+        .returning({ id: institutionInvitations.id });
+
+      await tx.insert(emailDeliveryOutbox).values({
+        invitationId: created.id,
+        recipientEmail: invitation.invitedEmail,
+        encryptedPayload: input.encryptedOutbox.ciphertext,
+        keyVersion: input.encryptedOutbox.keyVersion,
+        iv: input.encryptedOutbox.iv,
+        authTag: input.encryptedOutbox.authTag,
+        providerIdempotencyKey: input.providerIdempotencyKey,
+        status: 'pending',
+        nextAttemptAt: input.now,
+        createdAt: input.now,
+        updatedAt: input.now,
+      });
+      await tx.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'people.staff.invitation_reissued',
+        resourceType: 'institution_invitation',
+        resourceId: created.id,
+        metadata: { replacesInvitationId: invitation.id, intendedRole: invitation.intendedRole },
+      });
+      return { ok: true as const, invitationId: created.id };
+    });
+  },
+
   async inviteStaffMember(input) {
     return db.transaction(async (tx) => {
       const normalizedEmail = input.invitedEmail.trim().toLowerCase();
-      await tx
+      const replaced = await tx
         .update(institutionInvitations)
         .set({ revokedAt: input.now })
         .where(
@@ -1081,7 +1263,18 @@ export const peopleRepository: PeopleRepository = {
             isNull(institutionInvitations.acceptedAt),
             isNull(institutionInvitations.revokedAt),
           ),
-        );
+        )
+        .returning({ id: institutionInvitations.id });
+      for (const previous of replaced) {
+        await tx.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'people.staff.invitation_replaced',
+          resourceType: 'institution_invitation',
+          resourceId: previous.id,
+          metadata: { replacementInvitationId: input.invitationId },
+        });
+      }
 
       const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000);
       const [created] = await tx

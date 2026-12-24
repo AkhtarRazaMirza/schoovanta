@@ -12,6 +12,7 @@ import type { PeopleRepository } from '../src/modules/people/types.js';
 const UUID_STAFF = '11111111-1111-4111-8111-111111111111';
 const UUID_CLASS_OFFERING = '22222222-2222-4222-8222-222222222222';
 const UUID_ASSIGNMENT = '33333333-3333-4333-8333-333333333333';
+const UUID_INVITATION = '44444444-4444-4444-8444-444444444444';
 
 const alphaPrincipalContext: InstitutionAuthContext = {
   id: 'inst-alpha',
@@ -24,6 +25,8 @@ const alphaPrincipalContext: InstitutionAuthContext = {
     'staff.create',
     'staff.update',
     'staff.archive',
+    'membership.read',
+    'membership.invite',
     'teacher_assignment.read',
     'teacher_assignment.manage',
   ],
@@ -146,6 +149,24 @@ function createMockAuthRepository(): AuthRepository {
 
 function createMockPeopleRepository(): PeopleRepository {
   return {
+    inviteStaffMember: vi.fn(async () => ({ invitationId: UUID_INVITATION })),
+    listStaffInvitations: vi.fn(async () => [
+      {
+        id: UUID_INVITATION,
+        invitedEmail: 'teacher@alpha.test',
+        intendedRole: 'teacher',
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+        expiresAt: new Date('2026-06-02T00:00:00.000Z'),
+        acceptedAt: null,
+        revokedAt: null,
+        status: 'pending' as const,
+      },
+    ]),
+    revokeStaffInvitation: vi.fn(async () => 'revoked' as const),
+    reissueStaffInvitation: vi.fn(async () => ({
+      ok: true as const,
+      invitationId: UUID_INVITATION,
+    })),
     listAvailableStaffUsers: vi.fn(async () => [
       { id: UUID_STAFF, email: 'newstaff@alpha.test', fullName: 'New Staff' },
     ]),
@@ -411,5 +432,93 @@ describe('staff and teacher assignment unit-level authorization and tenant conte
       });
     expect(assignmentOverlap.status).toBe(409);
     expect(assignmentOverlap.body.error.code).toBe('TEACHER_ASSIGNMENT_OVERLAP');
+  });
+
+  it('lists and revokes only invitations within the authenticated institution', async () => {
+    const cookie = `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`;
+    const listed = await request(app)
+      .get('/api/v1/people/invitations')
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha');
+    expect(listed.status).toBe(200);
+    expect(listed.body.data[0]).toMatchObject({
+      id: UUID_INVITATION,
+      intendedRole: 'teacher',
+      status: 'pending',
+    });
+    expect(peopleRepo.listStaffInvitations).toHaveBeenCalledWith('inst-alpha', expect.any(Date));
+
+    const revoked = await request(app)
+      .post(`/api/v1/people/invitations/${UUID_INVITATION}/revoke`)
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha');
+    expect(revoked.status).toBe(200);
+    expect(peopleRepo.revokeStaffInvitation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        institutionId: 'inst-alpha',
+        actorUserId: 'user-alpha-principal',
+        invitationId: UUID_INVITATION,
+      }),
+    );
+  });
+
+  it('prevents principals from inviting or reissuing another principal invitation', async () => {
+    const cookie = `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`;
+    const createPrincipal = await request(app)
+      .post('/api/v1/people/invitations')
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ invitedEmail: 'new-principal@alpha.test', intendedRole: 'principal' });
+    expect(createPrincipal.status).toBe(403);
+    expect(peopleRepo.inviteStaffMember).not.toHaveBeenCalled();
+
+    const createTeacher = await request(app)
+      .post('/api/v1/people/invitations')
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ invitedEmail: 'new-teacher@alpha.test', intendedRole: 'teacher' });
+    expect(createTeacher.status).toBe(201);
+    expect(peopleRepo.inviteStaffMember).toHaveBeenCalledWith(
+      expect.objectContaining({
+        institutionId: 'inst-alpha',
+        intendedRole: 'teacher',
+        actorUserId: 'user-alpha-principal',
+      }),
+    );
+
+    vi.mocked(peopleRepo.listStaffInvitations!).mockResolvedValueOnce([
+      {
+        id: UUID_INVITATION,
+        invitedEmail: 'principal@alpha.test',
+        intendedRole: 'principal',
+        createdAt: new Date('2026-06-01T00:00:00.000Z'),
+        expiresAt: new Date('2026-06-02T00:00:00.000Z'),
+        acceptedAt: null,
+        revokedAt: new Date('2026-06-01T01:00:00.000Z'),
+        status: 'revoked',
+      },
+    ]);
+    const reissuePrincipal = await request(app)
+      .post(`/api/v1/people/invitations/${UUID_INVITATION}/reissue`)
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha');
+    expect(reissuePrincipal.status).toBe(403);
+    expect(peopleRepo.reissueStaffInvitation).not.toHaveBeenCalled();
+  });
+
+  it('blocks archiving a staff record linked to an active School Owner seat', async () => {
+    vi.mocked(peopleRepo.archiveStaff).mockRejectedValueOnce(
+      Object.assign(new Error('owner seat'), { code: 'STAFF_OWNER_SEAT_ARCHIVE_BLOCKED' }),
+    );
+    const response = await request(app)
+      .post(`/api/v1/people/staff/${UUID_STAFF}/archive`)
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-06-01' });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('STAFF_OWNER_SEAT_ARCHIVE_BLOCKED');
   });
 });
