@@ -271,8 +271,42 @@ export interface InviteStaffInput {
   now: Date;
 }
 
+export interface StaffInvitationListItem {
+  id: string;
+  invitedEmail: string;
+  intendedRole: string;
+  createdAt: Date;
+  expiresAt: Date;
+  acceptedAt: Date | null;
+  revokedAt: Date | null;
+  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+}
+
+export interface StaffInvitationMutationInput {
+  institutionId: string;
+  actorUserId: string;
+  invitationId: string;
+  now: Date;
+}
+
+export interface ReissueStaffInvitationInput extends StaffInvitationMutationInput {
+  newInvitationId: string;
+  tokenHash: string;
+  encryptedOutbox: { keyVersion: string; ciphertext: string; iv: string; authTag: string };
+  providerIdempotencyKey: string;
+}
+
 export interface PeopleRepository {
   inviteStaffMember?(input: InviteStaffInput): Promise<{ invitationId: string }>;
+  listStaffInvitations?(institutionId: string, now: Date): Promise<StaffInvitationListItem[]>;
+  revokeStaffInvitation?(
+    input: StaffInvitationMutationInput,
+  ): Promise<'revoked' | 'not_found' | 'not_pending'>;
+  reissueStaffInvitation?(
+    input: ReissueStaffInvitationInput,
+  ): Promise<
+    { ok: true; invitationId: string } | { ok: false; reason: 'not_found' | 'accepted' | 'pending' }
+  >;
   listAvailableStaffUsers(institutionId: string): Promise<AvailableStaffUserItem[]>;
   listStaff(institutionId: string): Promise<StaffListItem[]>;
   createStaff(input: CreateStaffInput): Promise<StaffRecord>;

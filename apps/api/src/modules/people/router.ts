@@ -279,6 +279,15 @@ export function createPeopleRouter(
           sendError(response, 409, code, 'Only active staff records can be archived.');
           return;
         }
+        if (code === 'STAFF_OWNER_SEAT_ARCHIVE_BLOCKED') {
+          sendError(
+            response,
+            409,
+            code,
+            'A staff member holding an active School Owner seat must be handled through an explicit membership action.',
+          );
+          return;
+        }
         if (code === 'STAFF_FUTURE_ASSIGNMENTS') {
           sendError(
             response,
@@ -780,6 +789,19 @@ export function createPeopleRouter(
         return;
       }
       const auth = (request as AuthenticatedRequest).auth!;
+      const actorRoles = auth.institution!.roles;
+      const canInviteRole =
+        actorRoles.includes('school_owner') ||
+        (actorRoles.includes('principal') && parsed.data.intendedRole !== 'principal');
+      if (!canInviteRole) {
+        sendError(
+          response,
+          403,
+          'FORBIDDEN',
+          'Your school role cannot invite this membership role.',
+        );
+        return;
+      }
       try {
         const { randomUUID } = await import('node:crypto');
         const { env } = await import('../../config/env.js');
@@ -810,6 +832,168 @@ export function createPeopleRouter(
           now: new Date(),
         });
         sendSuccess(response, created, 201);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/invitations',
+    ...requireSchool,
+    requirePermission('membership.read'),
+    async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        if (!repository.listStaffInvitations) {
+          sendError(
+            response,
+            503,
+            'INVITATION_UNAVAILABLE',
+            'Staff invitation listing is unavailable.',
+          );
+          return;
+        }
+        const rows = await repository.listStaffInvitations(auth.institution!.id, new Date());
+        sendSuccess(response, rows);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/invitations/:invitationId/revoke',
+    ...requireSchool,
+    requirePermission('membership.invite'),
+    async (request, response, next) => {
+      const invitationId = z.string().uuid().safeParse(request.params.invitationId);
+      if (!invitationId.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'Invalid invitation ID.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        if (!repository.listStaffInvitations || !repository.revokeStaffInvitation) {
+          sendError(
+            response,
+            503,
+            'INVITATION_UNAVAILABLE',
+            'Invitation revocation is unavailable.',
+          );
+          return;
+        }
+        const invitation = (
+          await repository.listStaffInvitations(auth.institution!.id, new Date())
+        ).find((row) => row.id === invitationId.data);
+        if (!invitation) {
+          sendError(response, 404, 'INVITATION_NOT_FOUND', 'Invitation not found.');
+          return;
+        }
+        const roles = auth.institution!.roles;
+        if (
+          !roles.includes('school_owner') &&
+          !(roles.includes('principal') && invitation.intendedRole !== 'principal')
+        ) {
+          sendError(response, 403, 'FORBIDDEN', 'Your school role cannot revoke this invitation.');
+          return;
+        }
+        const result = await repository.revokeStaffInvitation({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          invitationId: invitationId.data,
+          now: new Date(),
+        });
+        if (result !== 'revoked') {
+          sendError(
+            response,
+            result === 'not_found' ? 404 : 409,
+            result === 'not_found' ? 'INVITATION_NOT_FOUND' : 'INVITATION_NOT_PENDING',
+            'Only a pending invitation can be revoked.',
+          );
+          return;
+        }
+        sendSuccess(response, { invitationId: invitationId.data, status: 'revoked' });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/invitations/:invitationId/reissue',
+    ...requireSchool,
+    requirePermission('membership.invite'),
+    async (request, response, next) => {
+      const invitationId = z.string().uuid().safeParse(request.params.invitationId);
+      if (!invitationId.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'Invalid invitation ID.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        if (!repository.listStaffInvitations || !repository.reissueStaffInvitation) {
+          sendError(response, 503, 'INVITATION_UNAVAILABLE', 'Invitation reissue is unavailable.');
+          return;
+        }
+        const invitation = (
+          await repository.listStaffInvitations(auth.institution!.id, new Date())
+        ).find((row) => row.id === invitationId.data);
+        if (!invitation) {
+          sendError(response, 404, 'INVITATION_NOT_FOUND', 'Invitation not found.');
+          return;
+        }
+        const roles = auth.institution!.roles;
+        if (
+          !roles.includes('school_owner') &&
+          !(roles.includes('principal') && invitation.intendedRole !== 'principal')
+        ) {
+          sendError(response, 403, 'FORBIDDEN', 'Your school role cannot reissue this invitation.');
+          return;
+        }
+        const { randomUUID } = await import('node:crypto');
+        const { env } = await import('../../config/env.js');
+        const { createInvitationToken, hashInvitationToken } =
+          await import('../auth/invitations.js');
+        const { encryptWithKeyRing } = await import('../platform/crypto.js');
+        const newInvitationId = randomUUID();
+        const rawToken = createInvitationToken();
+        const inviteUrl = new URL('/accept-invitation', env.CLIENT_URL);
+        inviteUrl.searchParams.set('token', rawToken);
+        const encryptedOutbox = encryptWithKeyRing(
+          JSON.stringify({
+            inviteUrl: inviteUrl.toString(),
+            institutionName: auth.institution!.name,
+          }),
+          `outbox:${newInvitationId}`,
+          'OUTBOX_ENCRYPTION_KEYS_JSON',
+        );
+        const result = await repository.reissueStaffInvitation({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          invitationId: invitationId.data,
+          newInvitationId,
+          tokenHash: hashInvitationToken(rawToken),
+          encryptedOutbox,
+          providerIdempotencyKey: `schoovanta-staff-invite-${newInvitationId}`,
+          now: new Date(),
+        });
+        if (!result.ok) {
+          const code =
+            result.reason === 'not_found'
+              ? 'INVITATION_NOT_FOUND'
+              : result.reason === 'accepted'
+                ? 'INVITATION_ALREADY_ACCEPTED'
+                : 'INVITATION_ALREADY_PENDING';
+          sendError(
+            response,
+            result.reason === 'not_found' ? 404 : 409,
+            code,
+            'Invitation cannot be reissued.',
+          );
+          return;
+        }
+        sendSuccess(response, { invitationId: result.invitationId }, 201);
       } catch (error) {
         next(error);
       }

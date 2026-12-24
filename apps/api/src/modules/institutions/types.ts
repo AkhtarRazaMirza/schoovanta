@@ -34,7 +34,18 @@ export interface CreateInstitutionInput {
   now: Date;
 }
 
+export interface InstitutionMembershipListItem {
+  id: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  status: string;
+  joinedAt: Date | null;
+  roles: string[];
+}
+
 export interface InstitutionsRepository {
+  listMemberships(institutionId: string): Promise<InstitutionMembershipListItem[]>;
   createOnboardingInstitution(
     input: CreateInstitutionInput,
   ): Promise<

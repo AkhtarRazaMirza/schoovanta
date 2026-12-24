@@ -12,7 +12,7 @@ c5f2b48717cd3c953e09762f4921c18b14833b6090f1332253ba370927329e45  apps/web/src/a
 a2835afbe1641081dbcc8c00b07db3b40a5ada39acc03bf2c40df8d3a93bf8fc  apps/web/src/app/dashboard/principal-dashboard.tsx
 31f2f83626f5f3a214bec4f89ab477a190a9c29ca346a63ce4302789a6c53a10  apps/web/src/app/dashboard/settings/page.tsx
 78ca839cf021aaa11319d3f562c7a875e85212dadd0508d6ab9a4bee0de60c52  apps/web/src/app/dashboard/settings/settings.module.css
-c0537508d034d82b0755923611137293734719bc366e7d5129dfd4ea720e882d  apps/web/src/app/dashboard/staff/page.tsx
+016570ffdf9bc54180bcea6ff4ebcd8cc932c9d1b63b88c2cb2f737ad837bcbf  apps/web/src/app/dashboard/staff/page.tsx
 8aa02f825317c31762a98a7ff87385e5ae779721ee7eb7bb1e8f2a1edd9491e9  apps/web/src/app/dashboard/students/page.tsx
 874fec5623152d8d2d810c352532860ffb303918d0abacc81a42db3cee3d8a21  apps/web/src/app/design-tokens.css
 d5887a4b4fab4b1c550c4470ca83ad19d47f95a1ff36bc1fa844b1951cc8747f  apps/web/src/app/globals.css

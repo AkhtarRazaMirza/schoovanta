@@ -123,11 +123,26 @@ export function createInstitutionsRouter(
     },
   );
 
+  router.get(
+    '/memberships',
+    requireSession,
+    createRequireInstitution(authRepo),
+    requirePermission('membership.read'),
+    async (request, response, next) => {
+      try {
+        const auth = (request as AuthenticatedRequest).auth!;
+        const memberships = await repository.listMemberships(auth.institution!.id);
+        sendSuccess(response, memberships);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   router.post(
     '/memberships/:membershipId/status',
     requireSession,
     createRequireInstitution(authRepo),
-    requirePermission('membership.manage'),
     async (request, response, next) => {
       try {
         const membershipId = String(request.params.membershipId ?? '');
@@ -141,6 +156,17 @@ export function createInstitutionsRouter(
           return;
         }
         const auth = (request as AuthenticatedRequest).auth!;
+        const requiredPermission =
+          parsed.data.action === 'revoke' ? 'membership.revoke' : 'membership.status.manage';
+        if (!auth.institution!.permissions.includes(requiredPermission)) {
+          sendError(
+            response,
+            403,
+            'FORBIDDEN',
+            'You do not have permission for this membership action.',
+          );
+          return;
+        }
         const result = await repository.updateMembershipStatus({
           actorUserId: auth.user.id,
           institutionId: auth.institution!.id,
