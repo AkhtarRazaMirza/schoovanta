@@ -278,11 +278,93 @@ export interface UpdatedStudentResult {
   updatedAt: Date;
 }
 
+export interface PromotionPreviewResult {
+  studentId: string;
+  currentEnrollment: {
+    id: string;
+    academicSessionId: string;
+    academicSessionName: string;
+    academicSessionEndsOn: string;
+    schoolClassId: string;
+    className: string;
+    classSortOrder: number;
+  };
+  nextAcademicSession: { id: string; name: string; startsOn: string; endsOn: string };
+  nextClass: { id: string; name: string; sortOrder: number };
+  targetClassOffering: { id: string; sectionsEnabled: boolean };
+  availableSections: Array<{ id: string; label: string }>;
+}
+
+export interface PromoteStudentInput {
+  institutionId: string;
+  actorUserId: string;
+  studentId: string;
+  targetClassOfferingId: string;
+  sectionOfferingId?: string;
+}
+
+export interface PromotedStudentResult {
+  studentId: string;
+  enrollmentId: string;
+  placementId: string;
+  academicSessionId: string;
+  schoolClassId: string;
+  sectionOfferingId: string | null;
+  startsOn: string;
+}
+
+export interface RequestSectionTransferInput {
+  institutionId: string;
+  actorUserId: string;
+  studentId: string;
+  requestedSectionOfferingId: string;
+  requestReason?: string;
+  requestedOn: string;
+}
+
+export interface SectionTransferRequestResult {
+  id: string;
+  studentId: string;
+  studentName: string;
+  currentPlacementId: string;
+  currentSectionOfferingId: string;
+  currentSectionLabel: string;
+  requestedSectionOfferingId: string;
+  requestedSectionLabel: string;
+  status: string;
+  requestReason: string | null;
+  requestedByUserId: string;
+  createdAt: Date;
+  decisionByUserId: string | null;
+  decisionReason: string | null;
+  approvedEffectiveDate: string | null;
+  decidedAt: Date | null;
+  resultingPlacementId: string | null;
+}
+
+export interface DecideSectionTransferInput {
+  institutionId: string;
+  actorUserId: string;
+  requestId: string;
+  decision: 'approved' | 'rejected';
+  decisionReason?: string;
+  effectiveDate?: string;
+  decidedOn: string;
+}
+
 export interface ArchiveStudentInput {
   institutionId: string;
   actorUserId: string;
   studentId: string;
   effectiveDate: string;
+  reason:
+    | 'family_relocation'
+    | 'another_school'
+    | 'family_decision'
+    | 'financial_difficulty'
+    | 'disciplinary_withdrawal'
+    | 'other';
+  otherReason?: string;
 }
 
 export interface ArchivedStudentResult {
@@ -357,6 +439,12 @@ export interface PeopleRepository {
     studentId: string,
     includeGuardians: boolean,
   ): Promise<StudentDetailResult | undefined>;
+  canTeacherAccessStudent(
+    institutionId: string,
+    actorUserId: string,
+    studentId: string,
+    onDate: string,
+  ): Promise<boolean>;
   listStudentGuardians(
     institutionId: string,
     studentId: string,
@@ -366,5 +454,20 @@ export interface PeopleRepository {
   ): Promise<GuardianVerificationResult | undefined>;
   attachGuardian(input: AttachGuardianInput): Promise<AttachedGuardianResult | undefined>;
   updateStudent(input: UpdateStudentInput): Promise<UpdatedStudentResult | undefined>;
+  getPromotionPreview(
+    institutionId: string,
+    studentId: string,
+  ): Promise<PromotionPreviewResult | undefined>;
+  promoteStudent(input: PromoteStudentInput): Promise<PromotedStudentResult | undefined>;
+  requestSectionTransfer(
+    input: RequestSectionTransferInput,
+  ): Promise<SectionTransferRequestResult | undefined>;
+  listSectionTransferRequests(
+    institutionId: string,
+    status?: 'pending' | 'approved' | 'rejected' | 'cancelled',
+  ): Promise<SectionTransferRequestResult[]>;
+  decideSectionTransfer(
+    input: DecideSectionTransferInput,
+  ): Promise<SectionTransferRequestResult | undefined>;
   archiveStudent(input: ArchiveStudentInput): Promise<ArchivedStudentResult | undefined>;
 }

@@ -467,7 +467,7 @@ describe('Day 12 PostgreSQL student registration', () => {
         .post(`/api/v1/people/students/${studentId}/archive`)
         .set('Cookie', cookieA)
         .set(headers)
-        .send({ effectiveDate: '2026-04-01' });
+        .send({ effectiveDate: '2026-04-01', reason: 'family_decision' });
       expect(archived.status).toBe(200);
       const historicalReuse = await request(app)
         .post('/api/v1/people/students')

@@ -16,6 +16,10 @@ const UUID_STUDENT = '44444444-4444-4444-8444-444444444444';
 const UUID_ENROLLMENT = '55555555-5555-4555-8555-555555555555';
 const UUID_PLACEMENT = '66666666-6666-4666-8666-666666666666';
 const UUID_GUARDIAN = '77777777-7777-4777-8777-777777777777';
+const UUID_SESSION_NEXT = '88888888-8888-4888-8888-888888888888';
+const UUID_CLASS = '99999999-9999-4999-8999-999999999999';
+const UUID_CLASS_NEXT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const UUID_OFFERING_NEXT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 const alphaAdminContext: InstitutionAuthContext = {
   id: 'inst-alpha',
@@ -40,7 +44,16 @@ const alphaNoGuardianContext: InstitutionAuthContext = {
   slug: 'school-alpha',
   timezone: 'Asia/Kolkata',
   roles: ['teacher'],
-  permissions: ['student.read', 'student.create'],
+  permissions: ['student.read.assigned_class', 'student.transfer.request'],
+};
+
+const alphaPrincipalContext: InstitutionAuthContext = {
+  id: 'inst-alpha',
+  name: 'Alpha Public School',
+  slug: 'school-alpha',
+  timezone: 'Asia/Kolkata',
+  roles: ['principal'],
+  permissions: ['student.read', 'student.transfer.decide'],
 };
 
 const alphaAccountantContext: InstitutionAuthContext = {
@@ -67,6 +80,8 @@ function createMockAuthRepository(): AuthRepository {
     findInstitutionContext: vi.fn(async (userId: string, slug: string) => {
       if (userId === 'user-alpha-admin' && slug === 'school-alpha') return alphaAdminContext;
       if (userId === 'user-alpha-teacher' && slug === 'school-alpha') return alphaNoGuardianContext;
+      if (userId === 'user-alpha-principal' && slug === 'school-alpha')
+        return alphaPrincipalContext;
       if (userId === 'user-alpha-accountant' && slug === 'school-alpha')
         return alphaAccountantContext;
       if (userId === 'user-beta-admin' && slug === 'school-beta') return betaAdminContext;
@@ -238,6 +253,7 @@ function createMockPeopleRepository(): PeopleRepository {
       ],
       total: 1,
     })),
+    canTeacherAccessStudent: vi.fn(async () => true),
     getStudentDetail: vi.fn(async (_institutionId, studentId, includeGuardians) => ({
       id: studentId,
       admissionNumber: 'ADM-001',
@@ -290,10 +306,15 @@ function createMockPeopleRepository(): PeopleRepository {
       status: 'active',
       updatedAt: new Date('2026-04-02T00:00:00.000Z'),
     })),
+    getPromotionPreview: vi.fn(async () => undefined),
+    promoteStudent: vi.fn(async () => undefined),
+    requestSectionTransfer: vi.fn(async () => undefined),
+    listSectionTransferRequests: vi.fn(async () => []),
+    decideSectionTransfer: vi.fn(async () => undefined),
     archiveStudent: vi.fn(async (input) => ({
       id: input.studentId,
       fullName: 'Alpha Student',
-      status: 'inactive',
+      status: 'withdrawn',
     })),
   };
 }
@@ -415,6 +436,208 @@ describe('student and guardian unit-level authorization and tenant context', () 
     expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('allows a Teacher to submit a transfer request but denies transfer decisions to non-Principals', async () => {
+    const created = {
+      id: UUID_GUARDIAN,
+      studentId: UUID_STUDENT,
+      studentName: 'Alpha Student',
+      currentPlacementId: UUID_PLACEMENT,
+      currentSectionOfferingId: UUID_SECTION_OFFERING,
+      currentSectionLabel: 'A',
+      requestedSectionOfferingId: UUID_ENROLLMENT,
+      requestedSectionLabel: 'B',
+      status: 'pending',
+      requestReason: 'Timetable accommodation',
+      requestedByUserId: 'user-alpha-teacher',
+      createdAt: new Date('2026-12-24T08:00:00.000Z'),
+      decisionByUserId: null,
+      decisionReason: null,
+      approvedEffectiveDate: null,
+      decidedAt: null,
+      resultingPlacementId: null,
+    };
+    vi.mocked(peopleRepo.requestSectionTransfer).mockResolvedValueOnce(created);
+    const response = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/transfer-requests`)
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        requestedSectionOfferingId: UUID_ENROLLMENT,
+        requestReason: 'Timetable accommodation',
+      });
+
+    expect(response.status).toBe(201);
+    expect(peopleRepo.requestSectionTransfer).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-teacher',
+      studentId: UUID_STUDENT,
+      requestedSectionOfferingId: UUID_ENROLLMENT,
+      requestReason: 'Timetable accommodation',
+      requestedOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+    });
+
+    const teacherDecisionQueue = await request(app)
+      .get('/api/v1/people/transfer-requests')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
+      .set('x-institution-slug', 'school-alpha');
+    expect(teacherDecisionQueue.status).toBe(403);
+    expect(peopleRepo.listSectionTransferRequests).not.toHaveBeenCalled();
+  });
+
+  it('provides a promotion preview and confirms promotion only with student.create permission', async () => {
+    vi.mocked(peopleRepo.getPromotionPreview).mockResolvedValueOnce({
+      studentId: UUID_STUDENT,
+      currentEnrollment: {
+        id: UUID_ENROLLMENT,
+        academicSessionId: UUID_SESSION,
+        academicSessionName: '2026-27',
+        academicSessionEndsOn: '2027-03-31',
+        schoolClassId: UUID_CLASS,
+        className: 'Class 1',
+        classSortOrder: 1,
+      },
+      nextAcademicSession: {
+        id: UUID_SESSION_NEXT,
+        name: '2027-28',
+        startsOn: '2027-04-01',
+        endsOn: '2028-03-31',
+      },
+      nextClass: { id: UUID_CLASS_NEXT, name: 'Class 2', sortOrder: 2 },
+      targetClassOffering: { id: UUID_OFFERING_NEXT, sectionsEnabled: false },
+      availableSections: [],
+    });
+    const preview = await request(app)
+      .get(`/api/v1/people/students/${UUID_STUDENT}/promotion-preview`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha');
+    expect(preview.status).toBe(200);
+    expect(peopleRepo.getPromotionPreview).toHaveBeenCalledWith('inst-alpha', UUID_STUDENT);
+
+    vi.mocked(peopleRepo.promoteStudent).mockResolvedValueOnce({
+      studentId: UUID_STUDENT,
+      enrollmentId: UUID_ENROLLMENT,
+      placementId: UUID_PLACEMENT,
+      academicSessionId: UUID_SESSION_NEXT,
+      schoolClassId: UUID_CLASS_NEXT,
+      sectionOfferingId: null,
+      startsOn: '2027-04-01',
+    });
+    const promoted = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/promote`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ targetClassOfferingId: UUID_OFFERING_NEXT });
+    expect(promoted.status).toBe(201);
+    expect(peopleRepo.promoteStudent).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-admin',
+      studentId: UUID_STUDENT,
+      targetClassOfferingId: UUID_OFFERING_NEXT,
+    });
+
+    const teacherDenied = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/promote`)
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({ targetClassOfferingId: UUID_OFFERING_NEXT });
+    expect(teacherDenied.status).toBe(403);
+  });
+
+  it('allows only the Principal to approve a transfer with an explicit effective date', async () => {
+    const decided = {
+      id: UUID_GUARDIAN,
+      studentId: UUID_STUDENT,
+      studentName: 'Alpha Student',
+      currentPlacementId: UUID_PLACEMENT,
+      currentSectionOfferingId: UUID_SECTION_OFFERING,
+      currentSectionLabel: 'A',
+      requestedSectionOfferingId: UUID_ENROLLMENT,
+      requestedSectionLabel: 'B',
+      status: 'approved',
+      requestReason: null,
+      requestedByUserId: 'user-alpha-teacher',
+      createdAt: new Date('2026-12-24T08:00:00.000Z'),
+      decisionByUserId: 'user-alpha-principal',
+      decisionReason: 'Approved',
+      approvedEffectiveDate: '2027-01-01',
+      decidedAt: new Date('2026-12-24T08:00:00.000Z'),
+      resultingPlacementId: UUID_PLACEMENT,
+    };
+    vi.mocked(peopleRepo.decideSectionTransfer).mockResolvedValueOnce(decided);
+    const response = await request(app)
+      .post(`/api/v1/people/transfer-requests/${UUID_GUARDIAN}/approve`)
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2027-01-01', decisionReason: 'Approved' });
+    expect(response.status).toBe(200);
+    expect(peopleRepo.decideSectionTransfer).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-principal',
+      requestId: UUID_GUARDIAN,
+      decision: 'approved',
+      effectiveDate: '2027-01-01',
+      decisionReason: 'Approved',
+      decidedOn: expect.any(String),
+    });
+  });
+
+  it('restricts the transfer decision queue to the Principal role', async () => {
+    const allowed = await request(app)
+      .get('/api/v1/people/transfer-requests?status=pending')
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`,
+      )
+      .set('x-institution-slug', 'school-alpha');
+    expect(allowed.status).toBe(200);
+    expect(peopleRepo.listSectionTransferRequests).toHaveBeenCalledWith('inst-alpha', 'pending');
+  });
+
+  it('requires a withdrawal reason and an explanation for the other reason', async () => {
+    const missingReason = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-12-24' });
+    expect(missingReason.status).toBe(400);
+    expect(peopleRepo.archiveStudent).not.toHaveBeenCalled();
+
+    const missingOtherExplanation = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-12-24', reason: 'other' });
+    expect(missingOtherExplanation.status).toBe(400);
+    expect(peopleRepo.archiveStudent).not.toHaveBeenCalled();
+
+    const withdrawn = await request(app)
+      .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ effectiveDate: '2026-12-24', reason: 'family_relocation' });
+    expect(withdrawn.status).toBe(200);
+    expect(withdrawn.body.data.status).toBe('withdrawn');
+    expect(peopleRepo.archiveStudent).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-admin',
+      studentId: UUID_STUDENT,
+      effectiveDate: '2026-12-24',
+      reason: 'family_relocation',
+    });
+  });
+
   it('enforces student.read, guardian.read, student.update, and student.archive RBAC', async () => {
     const deniedList = await request(app)
       .get('/api/v1/people/students')
@@ -445,7 +668,23 @@ describe('student and guardian unit-level authorization and tenant context', () 
       .set('x-institution-slug', 'school-alpha');
     expect(detailWithoutGuardianPerm.status).toBe(200);
     expect(detailWithoutGuardianPerm.body.data.guardians).toEqual([]);
+    expect(peopleRepo.canTeacherAccessStudent).toHaveBeenCalledWith(
+      'inst-alpha',
+      'user-alpha-teacher',
+      UUID_STUDENT,
+      expect.any(String),
+    );
     expect(peopleRepo.getStudentDetail).toHaveBeenCalledWith('inst-alpha', UUID_STUDENT, false);
+
+    vi.mocked(peopleRepo.canTeacherAccessStudent).mockResolvedValueOnce(false);
+    const unassignedStudent = await request(app)
+      .get(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set(
+        'Cookie',
+        `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`,
+      )
+      .set('x-institution-slug', 'school-alpha');
+    expect(unassignedStudent.status).toBe(404);
 
     const deniedUpdate = await request(app)
       .patch(`/api/v1/people/students/${UUID_STUDENT}`)
@@ -591,7 +830,7 @@ describe('student and guardian unit-level authorization and tenant context', () 
       .post(`/api/v1/people/students/${UUID_STUDENT}/archive`)
       .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
       .set('x-institution-slug', 'school-alpha')
-      .send({ effectiveDate: '2026-03-01' });
+      .send({ effectiveDate: '2026-03-01', reason: 'family_decision' });
     expect(archiveBeforeEnrollment.status).toBe(422);
     expect(archiveBeforeEnrollment.body.error.code).toBe('ARCHIVE_DATE_BEFORE_ENROLLMENT');
 

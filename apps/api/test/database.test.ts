@@ -2687,7 +2687,7 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
             .post(`/api/v1/people/students/${stuB.id}/archive`)
             .set('Cookie', cookieA)
             .set(mutHeaders)
-            .send({ effectiveDate: '2026-04-15' })
+            .send({ effectiveDate: '2026-04-15', reason: 'family_decision' })
         ).status,
       ).toBe(404);
       expect(
