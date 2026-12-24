@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '../../lib/api-client';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
 import { WorkspaceLoading } from '../../components/workspace-loading';
@@ -80,6 +80,9 @@ export default function StudentsPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const requestSequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -113,10 +116,20 @@ export default function StudentsPage() {
   );
 
   const loadStudents = useCallback(
-    async (slug: string, selectedSession: string, query = '', selectedPage = 1) => {
+    async (
+      slug: string,
+      selectedSession: string,
+      query = '',
+      selectedPage = 1,
+      selectedClassOfferingId = '',
+      selectedStatus = '',
+    ) => {
+      const requestId = ++requestSequence.current;
       const params = new URLSearchParams({ page: String(selectedPage), pageSize: '25' });
       if (selectedSession) params.set('academicSessionId', selectedSession);
       if (query.trim()) params.set('q', query.trim());
+      if (selectedClassOfferingId) params.set('classOfferingId', selectedClassOfferingId);
+      if (selectedStatus) params.set('status', selectedStatus);
       const response = await apiFetch(`${API_URL}/api/v1/people/students?${params}`, {
         credentials: 'include',
         headers: { 'x-institution-slug': slug },
@@ -124,6 +137,7 @@ export default function StudentsPage() {
       });
       const result = (await response.json()) as ApiResult<Student[]>;
       if (!response.ok) throw new Error(result.error?.message ?? 'Unable to load student records.');
+      if (requestId !== requestSequence.current) return;
       setStudents(result.data ?? []);
       setTotal(result.meta?.total ?? 0);
       setPage(result.meta?.page ?? selectedPage);
@@ -132,41 +146,38 @@ export default function StudentsPage() {
     [],
   );
 
-  const loadSessionData = useCallback(
-    async (slug: string, selectedSession: string) => {
-      const headers = { 'x-institution-slug': slug };
-      const [classResponse, sectionResponse] = await Promise.all([
-        apiFetch(`${API_URL}/api/v1/school/classes?academicSessionId=${selectedSession}`, {
-          credentials: 'include',
-          headers,
-          cache: 'no-store',
-        }),
-        apiFetch(`${API_URL}/api/v1/school/sections?academicSessionId=${selectedSession}`, {
-          credentials: 'include',
-          headers,
-          cache: 'no-store',
-        }),
-      ]);
-      const classResult = (await classResponse.json()) as ApiResult<ClassOffering[]>;
-      const sectionResult = (await sectionResponse.json()) as ApiResult<Section[]>;
-      if (!classResponse.ok || !sectionResponse.ok)
-        throw new Error('Unable to load class and section options.');
-      const classRows = (classResult.data ?? []).filter((row) => row.offeringId);
-      setOfferings(classRows);
-      setSections(sectionResult.data ?? []);
-      setForm((current) => ({
-        ...current,
-        classOfferingId: classRows[0]?.offeringId ?? '',
-        sectionOfferingId: '',
-      }));
-      await loadStudents(slug, selectedSession);
-    },
-    [loadStudents],
-  );
+  const loadSessionData = useCallback(async (slug: string, selectedSession: string) => {
+    const headers = { 'x-institution-slug': slug };
+    const [classResponse, sectionResponse] = await Promise.all([
+      apiFetch(`${API_URL}/api/v1/school/classes?academicSessionId=${selectedSession}`, {
+        credentials: 'include',
+        headers,
+        cache: 'no-store',
+      }),
+      apiFetch(`${API_URL}/api/v1/school/sections?academicSessionId=${selectedSession}`, {
+        credentials: 'include',
+        headers,
+        cache: 'no-store',
+      }),
+    ]);
+    const classResult = (await classResponse.json()) as ApiResult<ClassOffering[]>;
+    const sectionResult = (await sectionResponse.json()) as ApiResult<Section[]>;
+    if (!classResponse.ok || !sectionResponse.ok)
+      throw new Error('Unable to load class and section options.');
+    const classRows = (classResult.data ?? []).filter((row) => row.offeringId);
+    setOfferings(classRows);
+    setSections(sectionResult.data ?? []);
+    setForm((current) => ({
+      ...current,
+      classOfferingId: classRows[0]?.offeringId ?? '',
+      sectionOfferingId: '',
+    }));
+  }, []);
 
   useEffect(() => {
     let active = true;
     async function bootstrapWorkspace() {
+      let sessionSelected = false;
       const slug = sessionStorage.getItem('schoovanta_institution_slug');
       if (!slug) {
         router.replace('/login');
@@ -199,16 +210,19 @@ export default function StudentsPage() {
         setSessions(rows);
         const selected = rows.find((row) => row.status === 'active') ?? rows[0];
         if (selected) {
+          sessionSelected = true;
           setSessionId(selected.id);
           await loadSessionData(slug, selected.id);
         }
       } catch (cause) {
-        if (active)
+        if (active) {
           setError(
             cause instanceof Error ? cause.message : 'Unable to load the student workspace.',
           );
+          setLoading(false);
+        }
       } finally {
-        if (active) setLoading(false);
+        if (active && !sessionSelected) setLoading(false);
       }
     }
     void bootstrapWorkspace();
@@ -217,10 +231,38 @@ export default function StudentsPage() {
     };
   }, [loadSessionData, router]);
 
+  useEffect(() => {
+    if (!workspace || !sessionId) return;
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    let active = true;
+    const timer = window.setTimeout(
+      () => {
+        setLoading(true);
+        setError('');
+        void loadStudents(slug, sessionId, search, 1, classFilter, statusFilter)
+          .catch((cause) => {
+            if (active)
+              setError(cause instanceof Error ? cause.message : 'Unable to load student records.');
+          })
+          .finally(() => {
+            if (active) setLoading(false);
+          });
+      },
+      search ? 300 : 0,
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      requestSequence.current += 1;
+    };
+  }, [classFilter, loadStudents, search, sessionId, statusFilter, workspace]);
+
   async function changeSession(nextSessionId: string) {
     setPage(1);
     setSessionId(nextSessionId);
     setSearch('');
+    setClassFilter('');
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
     if (!slug) return;
     setLoading(true);
@@ -229,20 +271,7 @@ export default function StudentsPage() {
       await loadSessionData(slug, nextSessionId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to load this session.');
-    } finally {
       setLoading(false);
-    }
-  }
-
-  async function searchStudents(value: string) {
-    setPage(1);
-    setSearch(value);
-    const slug = sessionStorage.getItem('schoovanta_institution_slug');
-    if (!slug) return;
-    try {
-      await loadStudents(slug, sessionId, value, 1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Search failed.');
     }
   }
 
@@ -253,7 +282,7 @@ export default function StudentsPage() {
     setLoading(true);
     setError('');
     try {
-      await loadStudents(slug, sessionId, search, nextPage);
+      await loadStudents(slug, sessionId, search, nextPage, classFilter, statusFilter);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to change student page.');
     } finally {
@@ -371,7 +400,7 @@ export default function StudentsPage() {
         guardianName: '',
         guardianPhone: '',
       }));
-      await loadStudents(slug, sessionId, search, page);
+      await loadStudents(slug, sessionId, search, page, classFilter, statusFilter);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to admit this student.');
     } finally {
@@ -630,7 +659,7 @@ export default function StudentsPage() {
         <div className="students-toolbar">
           <div className="student-count">
             <strong>{total}</strong>
-            <span>students in this session</span>
+            <span>matching student records</span>
           </div>
           <div className="student-filters">
             <select
@@ -644,11 +673,46 @@ export default function StudentsPage() {
                 </option>
               ))}
             </select>
+            <select
+              aria-label="Class filter"
+              value={classFilter}
+              onChange={(event) => {
+                setClassFilter(event.target.value);
+                setPage(1);
+                setLoading(true);
+              }}
+            >
+              <option value="">All classes</option>
+              {offerings.map((item) => (
+                <option key={item.offeringId} value={item.offeringId ?? ''}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Student status filter"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value);
+                setPage(1);
+                setLoading(true);
+              }}
+            >
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+              <option value="withdrawn">Withdrawn</option>
+              <option value="graduated">Graduated</option>
+            </select>
             <input
               aria-label="Search students"
               placeholder="Search name or admission no…"
               value={search}
-              onChange={(event) => void searchStudents(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+                setLoading(true);
+              }}
             />
           </div>
         </div>
@@ -684,6 +748,13 @@ export default function StudentsPage() {
                     <span>
                       <strong>{student.fullName}</strong>
                       <small>{student.admissionNumber || 'No admission number'}</small>
+                      <button
+                        type="button"
+                        className="student-profile-link"
+                        onClick={() => router.push(`/dashboard/students/${student.id}`)}
+                      >
+                        View profile
+                      </button>
                       {workspace.institution.permissions.includes('guardian.read') ? (
                         <button
                           type="button"

@@ -101,17 +101,22 @@ export function DashboardSidebar({
         </div>
         <p className="nav-label">WORKSPACE</p>
         <nav className="main-nav" aria-label="Main navigation">
-          {visibleNavigation.map((item) => (
-            <Link
-              className={`nav-link${activePath === item.href ? ' active' : ''}`}
-              href={item.href}
-              key={item.href}
-              aria-current={activePath === item.href ? 'page' : undefined}
-            >
-              <span aria-hidden="true">{item.icon}</span>
-              {item.label}
-            </Link>
-          ))}
+          {visibleNavigation.map((item) => {
+            const isActive =
+              activePath === item.href ||
+              (item.href !== '/dashboard' && activePath.startsWith(`${item.href}/`));
+            return (
+              <Link
+                className={`nav-link${isActive ? ' active' : ''}`}
+                href={item.href}
+                key={item.href}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <span aria-hidden="true">{item.icon}</span>
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           <ThemeToggle className="sidebar-theme-toggle" />

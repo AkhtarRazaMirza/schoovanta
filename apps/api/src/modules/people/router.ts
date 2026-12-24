@@ -53,11 +53,16 @@ const updateStudentSchema = z
     admissionNumber: z.string().trim().min(1).max(64).nullable().optional(),
     fullName: z.string().trim().min(2).max(180).optional(),
     dateOfBirth: dateSchema.nullable().optional(),
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict()
-  .refine((value) => Object.keys(value).length > 0, {
-    message: 'Provide at least one student field to update.',
-  });
+  .refine(
+    (value) =>
+      value.admissionNumber !== undefined ||
+      value.fullName !== undefined ||
+      value.dateOfBirth !== undefined,
+    { message: 'Provide at least one student field to update.' },
+  );
 
 const archiveStudentSchema = z.object({ effectiveDate: dateSchema }).strict();
 const guardianVerificationSchema = z
@@ -754,12 +759,22 @@ export function createPeopleRouter(
         }
         sendSuccess(response, updated);
       } catch (error) {
-        if (databaseCode(error) === '23505') {
+        const code = databaseCode(error) ?? (error as { code?: string }).code;
+        if (code === '23505') {
           sendError(
             response,
             409,
             'ADMISSION_NUMBER_CONFLICT',
             'This admission number is already in use by another student in this school.',
+          );
+          return;
+        }
+        if (code === 'STUDENT_UPDATE_CONFLICT') {
+          sendError(
+            response,
+            409,
+            'STUDENT_UPDATE_CONFLICT',
+            'This student record changed after it was loaded. Refresh it before saving again.',
           );
           return;
         }

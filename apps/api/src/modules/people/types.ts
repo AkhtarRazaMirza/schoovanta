@@ -265,6 +265,7 @@ export interface UpdateStudentInput {
   admissionNumber?: string | null;
   fullName?: string;
   dateOfBirth?: string | null;
+  expectedUpdatedAt?: string;
 }
 
 export interface UpdatedStudentResult {
