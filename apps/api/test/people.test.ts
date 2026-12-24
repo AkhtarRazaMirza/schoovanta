@@ -388,6 +388,33 @@ describe('student and guardian unit-level authorization and tenant context', () 
     );
   });
 
+  it('forwards all allow-listed directory filters and rejects invalid pagination', async () => {
+    const response = await request(app)
+      .get(
+        `/api/v1/people/students?q=alpha&academicSessionId=${UUID_SESSION}&classOfferingId=${UUID_CLASS_OFFERING}&status=inactive&page=2&pageSize=10`,
+      )
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha');
+
+    expect(response.status).toBe(200);
+    expect(peopleRepo.listStudents).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      q: 'alpha',
+      academicSessionId: UUID_SESSION,
+      classOfferingId: UUID_CLASS_OFFERING,
+      status: 'inactive',
+      page: 2,
+      pageSize: 10,
+    });
+
+    const invalid = await request(app)
+      .get('/api/v1/people/students?page=0&pageSize=101')
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha');
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('enforces student.read, guardian.read, student.update, and student.archive RBAC', async () => {
     const deniedList = await request(app)
       .get('/api/v1/people/students')
@@ -578,5 +605,26 @@ describe('student and guardian unit-level authorization and tenant context', () 
       .send({ admissionNumber: 'ADM-001' });
     expect(duplicateAdmissionNumber.status).toBe(409);
     expect(duplicateAdmissionNumber.body.error.code).toBe('ADMISSION_NUMBER_CONFLICT');
+
+    vi.mocked(peopleRepo.updateStudent).mockRejectedValueOnce(
+      Object.assign(new Error('stale write'), { code: 'STUDENT_UPDATE_CONFLICT' }),
+    );
+    const staleUpdate = await request(app)
+      .patch(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({
+        fullName: 'Updated Student',
+        expectedUpdatedAt: '2026-04-01T00:00:00.000Z',
+      });
+    expect(staleUpdate.status).toBe(409);
+    expect(staleUpdate.body.error.code).toBe('STUDENT_UPDATE_CONFLICT');
+
+    const invalidPrecondition = await request(app)
+      .patch(`/api/v1/people/students/${UUID_STUDENT}`)
+      .set('Cookie', `schoovanta_access=${signAccessToken('user-alpha-admin', 'sess-alpha-admin')}`)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ fullName: 'Updated Student', expectedUpdatedAt: 'not-a-date' });
+    expect(invalidPrecondition.status).toBe(400);
   });
 });

@@ -803,7 +803,13 @@ a {
 }
 .student-filters {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 9px;
+}
+
+.student-filters select {
+  min-width: 130px;
 }
 .student-filters select,
 .student-filters input,
@@ -4146,6 +4152,25 @@ textarea {
 
 .student-row-group > .student-table-row {
   border-bottom: 0;
+}
+
+.student-profile-link {
+  display: block;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #6477d8);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.student-profile-link:hover,
+.student-profile-link:focus-visible {
+  text-decoration: underline;
 }
 
 .guardian-toggle {

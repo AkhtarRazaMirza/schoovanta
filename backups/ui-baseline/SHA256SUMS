@@ -1,4 +1,4 @@
-d6106cf0afef7fe46a78ae3e4096b141ec8ffb8015fca42fac7712f92f988a25  apps/web/src/app/components/dashboard-sidebar.tsx
+78d5675bbabc81d463706879a3cb19aa14a06187b730e2e64b844a26329d9ebf  apps/web/src/app/components/dashboard-sidebar.tsx
 3e23066a3d3750ba51e130cc387d8362077eb94c47c65e8eb8cbdb98d9c30634  apps/web/src/app/components/schoovanta-mark.tsx
 834f09f51035fde8b6de2f6710564ffd8293e84bb6cd8d2bb03d5aa53efadd4e  apps/web/src/app/components/theme-provider.tsx
 57e7734789a78eb6ad97974b6be22d1dbe0ca8fd9d4e3513aacee961105225be  apps/web/src/app/components/theme-toggle.tsx
@@ -13,9 +13,11 @@ a2835afbe1641081dbcc8c00b07db3b40a5ada39acc03bf2c40df8d3a93bf8fc  apps/web/src/a
 31f2f83626f5f3a214bec4f89ab477a190a9c29ca346a63ce4302789a6c53a10  apps/web/src/app/dashboard/settings/page.tsx
 78ca839cf021aaa11319d3f562c7a875e85212dadd0508d6ab9a4bee0de60c52  apps/web/src/app/dashboard/settings/settings.module.css
 016570ffdf9bc54180bcea6ff4ebcd8cc932c9d1b63b88c2cb2f737ad837bcbf  apps/web/src/app/dashboard/staff/page.tsx
-463c75284a2c9385a5c2ceddc5648be9224b82d8c84c9dd798dbd14f179fe8cf  apps/web/src/app/dashboard/students/page.tsx
+d09bf15c479ab90fc5bcef7c21dd36adfa0df5a584e6d34c23e735d44a49717c  apps/web/src/app/dashboard/students/page.tsx
+36144708fcaf76e1011e0ddd2195017bffca7b712542e9b0ce498ba811316025  apps/web/src/app/dashboard/students/[studentId]/page.tsx
+0935c8b3e9a026f3a03f367a1c165a5afdaedd06fd23164d01bcf257b0e3c2f0  apps/web/src/app/dashboard/students/[studentId]/student-profile.module.css
 874fec5623152d8d2d810c352532860ffb303918d0abacc81a42db3cee3d8a21  apps/web/src/app/design-tokens.css
-b3dd78509ccdeefaca38e6f618c40e67fa44b07d412429576e30f1dd5b4f9f18  apps/web/src/app/globals.css
+849ce14510c04aebbea845ddb7539691d99d99e51977cfb7f37c0d38e924dec5  apps/web/src/app/globals.css
 0597f057aecad2ec9a9fc28944d483dda2bc195802cfb93ded0e9a517f191a66  apps/web/src/app/layout.tsx
 cf88acbb97b91c0ffb5e423575b8687cc1cdefbf1789d4c1c97a342c093266e4  apps/web/src/app/lib/api-client.ts
 612a3ddf5b2cb034388a9ee9d76eb72bde8420eedd84794b6a2bea5468c3dbe5  apps/web/src/app/login/page.tsx

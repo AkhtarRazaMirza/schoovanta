@@ -656,17 +656,46 @@ export const peopleRepository: PeopleRepository = {
 
   async listStudents(input) {
     const { institutionId, q, academicSessionId, classOfferingId, status, page, pageSize } = input;
-    const filters = [eq(students.institutionId, institutionId)];
-    if (status) filters.push(eq(students.status, status));
+    const studentFilters = [eq(students.institutionId, institutionId)];
+    const enrollmentFilters = [eq(studentEnrollments.institutionId, institutionId)];
+    if (status) studentFilters.push(eq(students.status, status));
     if (q)
-      filters.push(
+      studentFilters.push(
         or(ilike(students.fullName, `%${q}%`), ilike(students.admissionNumber, `%${q}%`))!,
       );
     if (academicSessionId)
-      filters.push(eq(studentEnrollments.academicSessionId, academicSessionId));
-    if (classOfferingId) filters.push(eq(studentEnrollments.classOfferingId, classOfferingId));
+      enrollmentFilters.push(eq(studentEnrollments.academicSessionId, academicSessionId));
+    if (classOfferingId)
+      enrollmentFilters.push(eq(studentEnrollments.classOfferingId, classOfferingId));
 
-    const rows = await db
+    // Rank enrolments before joining so a student appears exactly once in the directory.
+    // Prefer a current active enrolment, then the most recent historical enrolment.
+    const rankedEnrollments = db
+      .select({
+        id: studentEnrollments.id,
+        studentId: studentEnrollments.studentId,
+        academicSessionId: studentEnrollments.academicSessionId,
+        classOfferingId: studentEnrollments.classOfferingId,
+        schoolClassId: studentEnrollments.schoolClassId,
+        status: studentEnrollments.status,
+        rowNumber: sql<number>`row_number() over (
+          partition by ${studentEnrollments.studentId}
+          order by
+            case when ${studentEnrollments.status} = 'active' and ${studentEnrollments.endsOn} is null then 0 else 1 end,
+            ${studentEnrollments.startsOn} desc,
+            ${studentEnrollments.createdAt} desc,
+            ${studentEnrollments.id} asc
+        )`.as('row_number'),
+      })
+      .from(studentEnrollments)
+      .where(and(...enrollmentFilters))
+      .as('ranked_student_enrollments');
+
+    const directoryFilters = [...studentFilters];
+    if (academicSessionId || classOfferingId)
+      directoryFilters.push(sql`${rankedEnrollments.id} IS NOT NULL`);
+
+    const baseQuery = db
       .select({
         id: students.id,
         admissionNumber: students.admissionNumber,
@@ -674,69 +703,57 @@ export const peopleRepository: PeopleRepository = {
         dateOfBirth: students.dateOfBirth,
         admissionDate: students.admissionDate,
         status: students.status,
-        enrollmentId: studentEnrollments.id,
-        academicSessionId: studentEnrollments.academicSessionId,
-        classOfferingId: studentEnrollments.classOfferingId,
-        schoolClassId: studentEnrollments.schoolClassId,
+        enrollmentId: rankedEnrollments.id,
+        academicSessionId: rankedEnrollments.academicSessionId,
+        classOfferingId: rankedEnrollments.classOfferingId,
+        schoolClassId: rankedEnrollments.schoolClassId,
         className: schoolClasses.name,
-        enrollmentStatus: studentEnrollments.status,
+        enrollmentStatus: rankedEnrollments.status,
         sectionOfferingId: studentPlacements.sectionOfferingId,
         sectionLabel: sectionOfferings.label,
       })
       .from(students)
       .leftJoin(
-        studentEnrollments,
-        and(
-          eq(studentEnrollments.institutionId, students.institutionId),
-          eq(studentEnrollments.studentId, students.id),
-          ...(academicSessionId
-            ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
-            : []),
-          ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
-        ),
+        rankedEnrollments,
+        and(eq(rankedEnrollments.studentId, students.id), eq(rankedEnrollments.rowNumber, 1)),
       )
       .leftJoin(
         schoolClasses,
         and(
-          eq(schoolClasses.institutionId, studentEnrollments.institutionId),
-          eq(schoolClasses.id, studentEnrollments.schoolClassId),
+          eq(schoolClasses.institutionId, students.institutionId),
+          eq(schoolClasses.id, rankedEnrollments.schoolClassId),
         ),
       )
       .leftJoin(
         studentPlacements,
         and(
-          eq(studentPlacements.institutionId, studentEnrollments.institutionId),
-          eq(studentPlacements.studentEnrollmentId, studentEnrollments.id),
+          eq(studentPlacements.institutionId, students.institutionId),
+          eq(studentPlacements.studentEnrollmentId, rankedEnrollments.id),
           sql`${studentPlacements.endsOn} IS NULL`,
         ),
       )
       .leftJoin(
         sectionOfferings,
         and(
-          eq(sectionOfferings.institutionId, studentPlacements.institutionId),
+          eq(sectionOfferings.institutionId, students.institutionId),
           eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
         ),
       )
-      .where(and(...filters))
+      .where(and(...directoryFilters));
+
+    const rows = await baseQuery
       .orderBy(asc(students.fullName), asc(students.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize);
 
     const [{ count }] = await db
-      .select({ count: sql<number>`count(distinct ${students.id})::int` })
+      .select({ count: sql<number>`count(*)::int` })
       .from(students)
       .leftJoin(
-        studentEnrollments,
-        and(
-          eq(studentEnrollments.institutionId, students.institutionId),
-          eq(studentEnrollments.studentId, students.id),
-          ...(academicSessionId
-            ? [eq(studentEnrollments.academicSessionId, academicSessionId)]
-            : []),
-          ...(classOfferingId ? [eq(studentEnrollments.classOfferingId, classOfferingId)] : []),
-        ),
+        rankedEnrollments,
+        and(eq(rankedEnrollments.studentId, students.id), eq(rankedEnrollments.rowNumber, 1)),
       )
-      .where(and(...filters));
+      .where(and(...directoryFilters));
 
     return { rows, total: count };
   },
@@ -1044,6 +1061,24 @@ export const peopleRepository: PeopleRepository = {
 
   async updateStudent(input) {
     return db.transaction(async (transaction) => {
+      const [existing] = await transaction
+        .select({ id: students.id, updatedAt: students.updatedAt })
+        .from(students)
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .for('update')
+        .limit(1);
+      if (!existing) return undefined;
+      if (
+        input.expectedUpdatedAt &&
+        existing.updatedAt.getTime() !== new Date(input.expectedUpdatedAt).getTime()
+      ) {
+        throw Object.assign(new Error('Student record changed since it was loaded'), {
+          code: 'STUDENT_UPDATE_CONFLICT',
+        });
+      }
+
       const changes: Record<string, unknown> = {};
       const changedFields: string[] = [];
       for (const key of ['admissionNumber', 'fullName', 'dateOfBirth'] as const) {
