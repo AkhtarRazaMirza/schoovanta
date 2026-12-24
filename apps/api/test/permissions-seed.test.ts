@@ -43,6 +43,30 @@ describe('permission seed baseline', () => {
     expect(PLATFORM_ROLE_PERMISSION_CODES.platform_owner).toEqual([...platformCatalog]);
   });
 
+  it('grants transfer requests only to Teachers and transfer decisions only to the Principal', () => {
+    expect(SCHOOL_ROLE_PERMISSION_CODES.teacher).toContain('student.transfer.request');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.principal).toContain('student.transfer.decide');
+    for (const role of [
+      'school_owner',
+      'principal',
+      'school_administrator',
+      'accountant',
+      'teacher',
+    ] as const) {
+      if (role !== 'principal') {
+        expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('student.transfer.decide');
+      }
+    }
+    for (const role of [
+      'school_owner',
+      'principal',
+      'school_administrator',
+      'accountant',
+    ] as const) {
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('student.transfer.request');
+    }
+  });
+
   it('keeps attendance reopening exclusive to Principal and excludes School Owner edits', () => {
     expect(SCHOOL_ROLE_PERMISSION_CODES.principal).toContain('attendance.reopen');
     expect(SCHOOL_ROLE_PERMISSION_CODES.school_owner).not.toContain('attendance.reopen');

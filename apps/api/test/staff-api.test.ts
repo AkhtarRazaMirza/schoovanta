@@ -223,6 +223,7 @@ function createMockPeopleRepository(): PeopleRepository {
     }),
     listStudents: vi.fn(async () => ({ rows: [], total: 0 })),
     getStudentDetail: vi.fn(async () => undefined),
+    canTeacherAccessStudent: vi.fn(async () => true),
     listStudentGuardians: vi.fn(async () => undefined),
     verifyGuardianRelationship: vi.fn(async (input) => ({
       relationshipId: input.relationshipId,
@@ -233,6 +234,11 @@ function createMockPeopleRepository(): PeopleRepository {
     })),
     attachGuardian: vi.fn(async () => undefined),
     updateStudent: vi.fn(async () => undefined),
+    getPromotionPreview: vi.fn(async () => undefined),
+    promoteStudent: vi.fn(async () => undefined),
+    requestSectionTransfer: vi.fn(async () => undefined),
+    listSectionTransferRequests: vi.fn(async () => []),
+    decideSectionTransfer: vi.fn(async () => undefined),
     archiveStudent: vi.fn(async () => undefined),
   };
 }

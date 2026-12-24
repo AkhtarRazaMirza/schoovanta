@@ -15,8 +15,8 @@
     "db:seed:permissions": "tsx src/db/seeds/permissions.ts",
     "db:bootstrap-school": "tsx src/db/seeds/bootstrap-school.ts",
     "db:seed:demo": "tsx src/db/seeds/demo-school.ts",
-    "test:unit": "vitest run --exclude test/database.test.ts --exclude test/database.people.test.ts --exclude test/day12-student-registration.test.ts --exclude test/day13-student-directory.test.ts",
-    "test:db": "vitest run test/database.test.ts test/day12-student-registration.test.ts test/day13-student-directory.test.ts",
+    "test:unit": "vitest run --exclude test/database.test.ts --exclude test/database.people.test.ts --exclude test/day12-student-registration.test.ts --exclude test/day13-student-directory.test.ts --exclude test/day14-enrolment-lifecycle.test.ts",
+    "test:db": "vitest run test/database.test.ts test/day12-student-registration.test.ts test/day13-student-directory.test.ts test/day14-enrolment-lifecycle.test.ts",
     "test:db:people": "vitest run test/database.people.test.ts"
   },
   "dependencies": {

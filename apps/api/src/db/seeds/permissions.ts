@@ -89,6 +89,16 @@ export const SCHOOL_PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     'financial',
   ],
   ['student.create', 'Create student records.', 'institution'],
+  [
+    'student.transfer.request',
+    'Request a same-session section transfer for an assigned-class student.',
+    'assigned_class',
+  ],
+  [
+    'student.transfer.decide',
+    'Approve or reject a same-session section transfer as Principal.',
+    'institution',
+  ],
   ['student.update', 'Update student records.', 'institution'],
   ['student.archive', 'Archive student records under school policy.', 'institution'],
   [
@@ -299,6 +309,7 @@ export const SCHOOL_ROLE_PERMISSION_CODES: Record<SchoolRole, readonly string[]>
     'calendar.manage',
     'student.read',
     'student.create',
+    'student.transfer.decide',
     'student.update',
     'student.archive',
     'student.export',
@@ -388,6 +399,7 @@ export const SCHOOL_ROLE_PERMISSION_CODES: Record<SchoolRole, readonly string[]>
   ],
   teacher: [
     'student.read.assigned_class',
+    'student.transfer.request',
     'staff.profile.read.own',
     'staff.profile.update.own',
     'academic_session.read',

@@ -64,7 +64,58 @@ const updateStudentSchema = z
     { message: 'Provide at least one student field to update.' },
   );
 
-const archiveStudentSchema = z.object({ effectiveDate: dateSchema }).strict();
+const promoteStudentSchema = z
+  .object({
+    targetClassOfferingId: z.string().uuid(),
+    sectionOfferingId: z.string().uuid().optional(),
+  })
+  .strict();
+const transferRequestSchema = z
+  .object({
+    requestedSectionOfferingId: z.string().uuid(),
+    requestReason: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict();
+const approveTransferSchema = z
+  .object({ effectiveDate: dateSchema, decisionReason: z.string().trim().max(500).optional() })
+  .strict();
+const rejectTransferSchema = z
+  .object({ decisionReason: z.string().trim().max(500).optional() })
+  .strict();
+const transferListSchema = z
+  .object({ status: z.enum(['pending', 'approved', 'rejected', 'cancelled']).default('pending') })
+  .strict();
+const archiveStaffSchema = z.object({ effectiveDate: dateSchema }).strict();
+const archiveStudentSchema = z
+  .object({
+    effectiveDate: dateSchema,
+    reason: z.enum([
+      'family_relocation',
+      'another_school',
+      'family_decision',
+      'financial_difficulty',
+      'disciplinary_withdrawal',
+      'other',
+    ]),
+    otherReason: z.string().trim().min(3).max(500).optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.reason === 'other' && !value.otherReason) {
+      context.addIssue({
+        code: 'custom',
+        path: ['otherReason'],
+        message: 'Explain the other withdrawal reason.',
+      });
+    }
+    if (value.reason !== 'other' && value.otherReason !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['otherReason'],
+        message: 'otherReason is only allowed when reason is other.',
+      });
+    }
+  });
 const guardianVerificationSchema = z
   .object({
     verificationMethod: z.enum([
@@ -122,6 +173,66 @@ const listQuerySchema = z
     pageSize: z.coerce.number().int().min(1).max(100).default(25),
   })
   .strict();
+
+function institutionLocalDate(timeZone: string, instant = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function sendLifecycleError(response: Parameters<typeof sendError>[0], error: unknown): boolean {
+  const code = databaseCode(error) ?? (error as { code?: string }).code;
+  const message =
+    error instanceof Error ? error.message : 'The student lifecycle operation failed.';
+  const conflictCodes = [
+    'STUDENT_NOT_ACTIVE',
+    'CURRENT_ENROLLMENT_NOT_FOUND',
+    'MULTIPLE_ACTIVE_ENROLLMENTS',
+    'PROMOTION_SESSION_UNAVAILABLE',
+    'PROMOTION_PROGRESSION_UNAVAILABLE',
+    'PROMOTION_OFFERING_UNAVAILABLE',
+    'PROMOTION_SECTIONS_UNAVAILABLE',
+    'PROMOTION_OFFERING_INVALID',
+    'STUDENT_ALREADY_ENROLLED_IN_SESSION',
+    'CURRENT_PLACEMENT_INVALID',
+    'CURRENT_SECTION_PLACEMENT_NOT_FOUND',
+    'TEACHER_NOT_ASSIGNED_TO_STUDENT',
+    'TRANSFER_REQUEST_ALREADY_PENDING',
+    'TRANSFER_REQUEST_NOT_PENDING',
+    'TRANSFER_REQUEST_STALE',
+    'TRANSFER_SESSION_CLOSED',
+    'TRANSFER_ATTENDANCE_CONFLICT',
+    'WITHDRAWAL_AFTER_RECORDED_ATTENDANCE',
+  ];
+  const validationCodes = [
+    'SECTION_REQUIRED',
+    'SECTIONS_DISABLED',
+    'TRANSFER_DESTINATION_INVALID',
+    'TRANSFER_DESTINATION_UNCHANGED',
+    'TRANSFER_EFFECTIVE_DATE_REQUIRED',
+    'TRANSFER_EFFECTIVE_DATE_IN_PAST',
+    'TRANSFER_EFFECTIVE_DATE_INVALID',
+  ];
+  const notFoundCodes = ['SECTION_OFFERING_NOT_FOUND'];
+  if (code && conflictCodes.includes(code)) {
+    sendError(response, 409, code, message);
+    return true;
+  }
+  if (code && validationCodes.includes(code)) {
+    sendError(response, 422, code, message);
+    return true;
+  }
+  if (code && notFoundCodes.includes(code)) {
+    sendError(response, 404, code, message);
+    return true;
+  }
+  return false;
+}
 
 function databaseCode(error: unknown): string | undefined {
   const failure = error as {
@@ -266,7 +377,7 @@ export function createPeopleRouter(
     requirePermission('staff.archive'),
     async (request, response, next) => {
       const staffId = z.string().uuid().safeParse(request.params.staffId);
-      const parsed = archiveStudentSchema.safeParse(request.body);
+      const parsed = archiveStaffSchema.safeParse(request.body);
       if (!staffId.success || !parsed.success) {
         sendError(
           response,
@@ -596,34 +707,62 @@ export function createPeopleRouter(
     },
   );
 
-  router.get(
-    '/students/:studentId',
-    ...requireSchool,
-    requirePermission('student.read'),
-    async (request, response, next) => {
-      const studentId = z.string().uuid().safeParse(request.params.studentId);
-      if (!studentId.success) {
-        sendError(response, 400, 'VALIDATION_ERROR', 'studentId must be a valid UUID.');
-        return;
-      }
-      const auth = (request as AuthenticatedRequest).auth!;
-      try {
-        const detail = await repository.getStudentDetail(
-          auth.institution!.id,
-          studentId.data,
-          auth.institution!.permissions.includes('guardian.read'),
-        );
-        if (!detail) {
-          sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+  router.get('/students/:studentId', ...requireSchool, async (request, response, next) => {
+    const studentId = z.string().uuid().safeParse(request.params.studentId);
+    if (!studentId.success) {
+      sendError(response, 400, 'VALIDATION_ERROR', 'studentId must be a valid UUID.');
+      return;
+    }
+    const auth = (request as AuthenticatedRequest).auth!;
+    try {
+      const permissions = auth.institution!.permissions;
+      if (!permissions.includes('student.read')) {
+        if (
+          !permissions.includes('student.read.assigned_class') ||
+          !auth.institution!.roles.includes('teacher')
+        ) {
+          sendError(response, 403, 'FORBIDDEN', 'You do not have permission to read this student.');
           return;
         }
-
-        sendSuccess(response, detail);
-      } catch (error) {
-        next(error);
+        const assigned = await repository.canTeacherAccessStudent(
+          auth.institution!.id,
+          auth.user.id,
+          studentId.data,
+          institutionLocalDate(auth.institution!.timezone),
+        );
+        if (!assigned) {
+          sendError(
+            response,
+            404,
+            'STUDENT_NOT_FOUND',
+            'Student not found in your assigned classes.',
+          );
+          return;
+        }
       }
-    },
-  );
+      const detail = await repository.getStudentDetail(
+        auth.institution!.id,
+        studentId.data,
+        auth.institution!.permissions.includes('guardian.read'),
+      );
+      if (!detail) {
+        sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+        return;
+      }
+
+      const visibleDetail = permissions.includes('student.read')
+        ? detail
+        : {
+            ...detail,
+            enrollments: detail.enrollments.filter(
+              (enrollment) => enrollment.status === 'active' && !enrollment.endsOn,
+            ),
+          };
+      sendSuccess(response, visibleDetail);
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get(
     '/students/:studentId/guardians',
@@ -783,6 +922,224 @@ export function createPeopleRouter(
     },
   );
 
+  router.get(
+    '/students/:studentId/promotion-preview',
+    ...requireSchool,
+    requirePermission('student.create'),
+    async (request, response, next) => {
+      const studentId = z.string().uuid().safeParse(request.params.studentId);
+      if (!studentId.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'studentId must be a valid UUID.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const preview = await repository.getPromotionPreview(auth.institution!.id, studentId.data);
+        if (!preview) {
+          sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+          return;
+        }
+        sendSuccess(response, preview);
+      } catch (error) {
+        if (sendLifecycleError(response, error)) return;
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/students/:studentId/promote',
+    ...requireSchool,
+    requirePermission('student.create'),
+    async (request, response, next) => {
+      const studentId = z.string().uuid().safeParse(request.params.studentId);
+      const parsed = promoteStudentSchema.safeParse(request.body);
+      if (!studentId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid student ID and target class offering.',
+        );
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const promoted = await repository.promoteStudent({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          ...parsed.data,
+        });
+        if (!promoted) {
+          sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+          return;
+        }
+        sendSuccess(response, promoted, 201);
+      } catch (error) {
+        if (sendLifecycleError(response, error)) return;
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/students/:studentId/transfer-requests',
+    ...requireSchool,
+    requirePermission('student.transfer.request'),
+    async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
+      if (!auth.institution!.roles.includes('teacher')) {
+        sendError(response, 403, 'FORBIDDEN', 'Only a Teacher may request a section transfer.');
+        return;
+      }
+      const studentId = z.string().uuid().safeParse(request.params.studentId);
+      const parsed = transferRequestSchema.safeParse(request.body);
+      if (!studentId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid student ID and destination section.',
+        );
+        return;
+      }
+      try {
+        const created = await repository.requestSectionTransfer({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          studentId: studentId.data,
+          ...parsed.data,
+          requestedOn: institutionLocalDate(auth.institution!.timezone),
+        });
+        if (!created) {
+          sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
+          return;
+        }
+        sendSuccess(response, created, 201);
+      } catch (error) {
+        if (sendLifecycleError(response, error)) return;
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/transfer-requests',
+    ...requireSchool,
+    requirePermission('student.transfer.decide'),
+    async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
+      if (!auth.institution!.roles.includes('principal')) {
+        sendError(response, 403, 'FORBIDDEN', 'Only the Principal may review transfer requests.');
+        return;
+      }
+      const parsed = transferListSchema.safeParse(request.query);
+      if (!parsed.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'Invalid transfer request status.');
+        return;
+      }
+      try {
+        const rows = await repository.listSectionTransferRequests(
+          auth.institution!.id,
+          parsed.data.status,
+        );
+        sendSuccess(response, rows);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/transfer-requests/:requestId/approve',
+    ...requireSchool,
+    requirePermission('student.transfer.decide'),
+    async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
+      if (!auth.institution!.roles.includes('principal')) {
+        sendError(response, 403, 'FORBIDDEN', 'Only the Principal may approve transfer requests.');
+        return;
+      }
+      const requestId = z.string().uuid().safeParse(request.params.requestId);
+      const parsed = approveTransferSchema.safeParse(request.body);
+      if (!requestId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid transfer request and explicit effective date.',
+        );
+        return;
+      }
+      try {
+        const decided = await repository.decideSectionTransfer({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          requestId: requestId.data,
+          decision: 'approved',
+          ...parsed.data,
+          decidedOn: institutionLocalDate(auth.institution!.timezone),
+        });
+        if (!decided) {
+          sendError(
+            response,
+            404,
+            'TRANSFER_REQUEST_NOT_FOUND',
+            'Transfer request not found in this school.',
+          );
+          return;
+        }
+        sendSuccess(response, decided);
+      } catch (error) {
+        if (sendLifecycleError(response, error)) return;
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/transfer-requests/:requestId/reject',
+    ...requireSchool,
+    requirePermission('student.transfer.decide'),
+    async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
+      if (!auth.institution!.roles.includes('principal')) {
+        sendError(response, 403, 'FORBIDDEN', 'Only the Principal may reject transfer requests.');
+        return;
+      }
+      const requestId = z.string().uuid().safeParse(request.params.requestId);
+      const parsed = rejectTransferSchema.safeParse(request.body);
+      if (!requestId.success || !parsed.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'Provide a valid transfer request decision.');
+        return;
+      }
+      try {
+        const decided = await repository.decideSectionTransfer({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          requestId: requestId.data,
+          decision: 'rejected',
+          ...parsed.data,
+          decidedOn: institutionLocalDate(auth.institution!.timezone),
+        });
+        if (!decided) {
+          sendError(
+            response,
+            404,
+            'TRANSFER_REQUEST_NOT_FOUND',
+            'Transfer request not found in this school.',
+          );
+          return;
+        }
+        sendSuccess(response, decided);
+      } catch (error) {
+        if (sendLifecycleError(response, error)) return;
+        next(error);
+      }
+    },
+  );
+
   router.post(
     '/students/:studentId/archive',
     ...requireSchool,
@@ -795,7 +1152,7 @@ export function createPeopleRouter(
           response,
           400,
           'VALIDATION_ERROR',
-          'Provide a valid student ID and archive effective date.',
+          'Provide a valid student ID, effective date and required withdrawal reason.',
         );
         return;
       }
@@ -805,7 +1162,7 @@ export function createPeopleRouter(
           institutionId: auth.institution!.id,
           actorUserId: auth.user.id,
           studentId: studentId.data,
-          effectiveDate: parsed.data.effectiveDate,
+          ...parsed.data,
         });
         if (!archived) {
           sendError(response, 404, 'STUDENT_NOT_FOUND', 'Student not found in this school.');
@@ -814,7 +1171,12 @@ export function createPeopleRouter(
         sendSuccess(response, archived);
       } catch (error) {
         if ((error as { code?: string }).code === 'STUDENT_NOT_ACTIVE') {
-          sendError(response, 409, 'STUDENT_NOT_ACTIVE', 'This student is already inactive.');
+          sendError(
+            response,
+            409,
+            'STUDENT_NOT_ACTIVE',
+            'This student is already inactive or withdrawn.',
+          );
           return;
         }
         if ((error as { code?: string }).code === 'ARCHIVE_DATE_BEFORE_ENROLLMENT') {
@@ -822,7 +1184,16 @@ export function createPeopleRouter(
             response,
             422,
             'ARCHIVE_DATE_BEFORE_ENROLLMENT',
-            'The archive effective date cannot be earlier than an active enrollment start date.',
+            'The withdrawal date cannot be earlier than an active enrollment or placement start date.',
+          );
+          return;
+        }
+        if ((error as { code?: string }).code === 'WITHDRAWAL_AFTER_RECORDED_ATTENDANCE') {
+          sendError(
+            response,
+            409,
+            'WITHDRAWAL_AFTER_RECORDED_ATTENDANCE',
+            'Attendance is already recorded after the proposed last active day. Correct the attendance record before withdrawing the student.',
           );
           return;
         }

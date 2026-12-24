@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, gt, gte, ilike, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import { suspendMembershipForStaffArchive } from '../institutions/staff-membership-lifecycle.js';
 import {
   academicSessions,
+  attendanceRecords,
+  attendanceSessions,
   auditEvents,
   classOfferings,
   emailDeliveryOutbox,
@@ -12,6 +14,7 @@ import {
   institutionMemberships,
   schoolClasses,
   sectionOfferings,
+  sectionTransferRequests,
   staff,
   studentEnrollments,
   studentPlacements,
@@ -22,6 +25,8 @@ import {
 import type {
   GuardianVerificationMethod,
   PeopleRepository,
+  PromotionPreviewResult,
+  SectionTransferRequestResult,
   VerifyGuardianRelationshipInput,
 } from './types.js';
 
@@ -654,6 +659,470 @@ export const peopleRepository: PeopleRepository = {
     });
   },
 
+  async getPromotionPreview(institutionId, studentId) {
+    const [student] = await db
+      .select({ id: students.id, status: students.status })
+      .from(students)
+      .where(and(eq(students.institutionId, institutionId), eq(students.id, studentId)))
+      .limit(1);
+    if (!student) return undefined;
+    if (student.status !== 'active') {
+      throw Object.assign(new Error('Only active students can be promoted'), {
+        code: 'STUDENT_NOT_ACTIVE',
+      });
+    }
+
+    const currentRows = await db
+      .select({
+        enrollmentId: studentEnrollments.id,
+        academicSessionId: academicSessions.id,
+        academicSessionName: academicSessions.name,
+        academicSessionStartsOn: academicSessions.startsOn,
+        academicSessionEndsOn: academicSessions.endsOn,
+        academicSessionStatus: academicSessions.status,
+        schoolClassId: schoolClasses.id,
+        className: schoolClasses.name,
+        classSortOrder: schoolClasses.sortOrder,
+      })
+      .from(studentEnrollments)
+      .innerJoin(
+        academicSessions,
+        and(
+          eq(academicSessions.institutionId, studentEnrollments.institutionId),
+          eq(academicSessions.id, studentEnrollments.academicSessionId),
+        ),
+      )
+      .innerJoin(
+        schoolClasses,
+        and(
+          eq(schoolClasses.institutionId, studentEnrollments.institutionId),
+          eq(schoolClasses.id, studentEnrollments.schoolClassId),
+        ),
+      )
+      .where(
+        and(
+          eq(studentEnrollments.institutionId, institutionId),
+          eq(studentEnrollments.studentId, studentId),
+          eq(studentEnrollments.status, 'active'),
+          isNull(studentEnrollments.endsOn),
+        ),
+      )
+      .orderBy(desc(studentEnrollments.startsOn))
+      .limit(2);
+    const current = currentRows[0];
+    if (currentRows.length > 1) {
+      throw Object.assign(new Error('Student has multiple active enrolments'), {
+        code: 'MULTIPLE_ACTIVE_ENROLLMENTS',
+      });
+    }
+    if (!current) {
+      throw Object.assign(new Error('No current active enrolment was found'), {
+        code: 'CURRENT_ENROLLMENT_NOT_FOUND',
+      });
+    }
+    if (
+      current.academicSessionStatus === 'planned' ||
+      current.academicSessionStatus === 'archived'
+    ) {
+      throw Object.assign(new Error('Promotion is unavailable from this academic session'), {
+        code: 'PROMOTION_SESSION_UNAVAILABLE',
+      });
+    }
+
+    const [nextSession] = await db
+      .select({
+        id: academicSessions.id,
+        name: academicSessions.name,
+        startsOn: academicSessions.startsOn,
+        endsOn: academicSessions.endsOn,
+        status: academicSessions.status,
+      })
+      .from(academicSessions)
+      .where(
+        and(
+          eq(academicSessions.institutionId, institutionId),
+          gt(academicSessions.startsOn, current.academicSessionStartsOn),
+        ),
+      )
+      .orderBy(asc(academicSessions.startsOn))
+      .limit(1);
+    if (!nextSession || nextSession.status === 'completed' || nextSession.status === 'archived') {
+      throw Object.assign(new Error('The next academic session is not configured for promotion'), {
+        code: 'PROMOTION_SESSION_UNAVAILABLE',
+      });
+    }
+
+    const nextClasses = await db
+      .select({
+        id: schoolClasses.id,
+        name: schoolClasses.name,
+        sortOrder: schoolClasses.sortOrder,
+      })
+      .from(schoolClasses)
+      .where(
+        and(
+          eq(schoolClasses.institutionId, institutionId),
+          eq(schoolClasses.isActive, true),
+          gt(schoolClasses.sortOrder, current.classSortOrder),
+        ),
+      )
+      .orderBy(asc(schoolClasses.sortOrder), asc(schoolClasses.name))
+      .limit(2);
+    const nextClass = nextClasses[0];
+    if (!nextClass || (nextClasses[1] && nextClasses[1].sortOrder === nextClass.sortOrder)) {
+      throw Object.assign(new Error('The next class progression is missing or ambiguous'), {
+        code: 'PROMOTION_PROGRESSION_UNAVAILABLE',
+      });
+    }
+
+    const [targetClassOffering] = await db
+      .select({ id: classOfferings.id, sectionsEnabled: classOfferings.sectionsEnabled })
+      .from(classOfferings)
+      .where(
+        and(
+          eq(classOfferings.institutionId, institutionId),
+          eq(classOfferings.schoolClassId, nextClass.id),
+          eq(classOfferings.academicSessionId, nextSession.id),
+        ),
+      )
+      .limit(1);
+    if (!targetClassOffering) {
+      throw Object.assign(new Error('The next class is not offered in the next academic session'), {
+        code: 'PROMOTION_OFFERING_UNAVAILABLE',
+      });
+    }
+
+    const availableSections = targetClassOffering.sectionsEnabled
+      ? await db
+          .select({ id: sectionOfferings.id, label: sectionOfferings.label })
+          .from(sectionOfferings)
+          .where(
+            and(
+              eq(sectionOfferings.institutionId, institutionId),
+              eq(sectionOfferings.classOfferingId, targetClassOffering.id),
+            ),
+          )
+          .orderBy(asc(sectionOfferings.label))
+      : [];
+    if (targetClassOffering.sectionsEnabled && availableSections.length === 0) {
+      throw Object.assign(
+        new Error('The next class has sections enabled but no sections configured'),
+        {
+          code: 'PROMOTION_SECTIONS_UNAVAILABLE',
+        },
+      );
+    }
+
+    return {
+      studentId,
+      currentEnrollment: {
+        id: current.enrollmentId,
+        academicSessionId: current.academicSessionId,
+        academicSessionName: current.academicSessionName,
+        academicSessionEndsOn: current.academicSessionEndsOn,
+        schoolClassId: current.schoolClassId,
+        className: current.className,
+        classSortOrder: current.classSortOrder,
+      },
+      nextAcademicSession: {
+        id: nextSession.id,
+        name: nextSession.name,
+        startsOn: nextSession.startsOn,
+        endsOn: nextSession.endsOn,
+      },
+      nextClass,
+      targetClassOffering,
+      availableSections,
+    } satisfies PromotionPreviewResult;
+  },
+
+  async promoteStudent(input) {
+    return db.transaction(async (transaction) => {
+      const [student] = await transaction
+        .select({ id: students.id, status: students.status })
+        .from(students)
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .for('update')
+        .limit(1);
+      if (!student) return undefined;
+      if (student.status !== 'active') {
+        throw Object.assign(new Error('Only active students can be promoted'), {
+          code: 'STUDENT_NOT_ACTIVE',
+        });
+      }
+
+      const currentRows = await transaction
+        .select({
+          enrollmentId: studentEnrollments.id,
+          academicSessionId: academicSessions.id,
+          sessionStartsOn: academicSessions.startsOn,
+          sessionEndsOn: academicSessions.endsOn,
+          sessionStatus: academicSessions.status,
+          schoolClassId: schoolClasses.id,
+          classSortOrder: schoolClasses.sortOrder,
+        })
+        .from(studentEnrollments)
+        .innerJoin(
+          academicSessions,
+          and(
+            eq(academicSessions.institutionId, studentEnrollments.institutionId),
+            eq(academicSessions.id, studentEnrollments.academicSessionId),
+          ),
+        )
+        .innerJoin(
+          schoolClasses,
+          and(
+            eq(schoolClasses.institutionId, studentEnrollments.institutionId),
+            eq(schoolClasses.id, studentEnrollments.schoolClassId),
+          ),
+        )
+        .where(
+          and(
+            eq(studentEnrollments.institutionId, input.institutionId),
+            eq(studentEnrollments.studentId, input.studentId),
+            eq(studentEnrollments.status, 'active'),
+            isNull(studentEnrollments.endsOn),
+          ),
+        )
+        .for('update')
+        .limit(2);
+      const current = currentRows[0];
+      if (currentRows.length > 1) {
+        throw Object.assign(new Error('Student has multiple active enrolments'), {
+          code: 'MULTIPLE_ACTIVE_ENROLLMENTS',
+        });
+      }
+      if (!current) {
+        throw Object.assign(new Error('No current active enrolment was found'), {
+          code: 'CURRENT_ENROLLMENT_NOT_FOUND',
+        });
+      }
+      if (current.sessionStatus === 'planned' || current.sessionStatus === 'archived') {
+        throw Object.assign(new Error('Promotion is unavailable from this academic session'), {
+          code: 'PROMOTION_SESSION_UNAVAILABLE',
+        });
+      }
+
+      const [nextSession] = await transaction
+        .select({
+          id: academicSessions.id,
+          startsOn: academicSessions.startsOn,
+          endsOn: academicSessions.endsOn,
+          status: academicSessions.status,
+        })
+        .from(academicSessions)
+        .where(
+          and(
+            eq(academicSessions.institutionId, input.institutionId),
+            gt(academicSessions.startsOn, current.sessionStartsOn),
+          ),
+        )
+        .orderBy(asc(academicSessions.startsOn))
+        .limit(1);
+      if (!nextSession || nextSession.status === 'completed' || nextSession.status === 'archived') {
+        throw Object.assign(new Error('The next academic session is not available'), {
+          code: 'PROMOTION_SESSION_UNAVAILABLE',
+        });
+      }
+
+      const nextClasses = await transaction
+        .select({ id: schoolClasses.id, sortOrder: schoolClasses.sortOrder })
+        .from(schoolClasses)
+        .where(
+          and(
+            eq(schoolClasses.institutionId, input.institutionId),
+            eq(schoolClasses.isActive, true),
+            gt(schoolClasses.sortOrder, current.classSortOrder),
+          ),
+        )
+        .orderBy(asc(schoolClasses.sortOrder), asc(schoolClasses.name))
+        .limit(2);
+      const nextClass = nextClasses[0];
+      if (!nextClass || (nextClasses[1] && nextClasses[1].sortOrder === nextClass.sortOrder)) {
+        throw Object.assign(new Error('The next class progression is missing or ambiguous'), {
+          code: 'PROMOTION_PROGRESSION_UNAVAILABLE',
+        });
+      }
+
+      const [targetOffering] = await transaction
+        .select({
+          id: classOfferings.id,
+          schoolClassId: classOfferings.schoolClassId,
+          sectionsEnabled: classOfferings.sectionsEnabled,
+        })
+        .from(classOfferings)
+        .where(
+          and(
+            eq(classOfferings.institutionId, input.institutionId),
+            eq(classOfferings.id, input.targetClassOfferingId),
+            eq(classOfferings.schoolClassId, nextClass.id),
+            eq(classOfferings.academicSessionId, nextSession.id),
+          ),
+        )
+        .for('share')
+        .limit(1);
+      if (!targetOffering) {
+        throw Object.assign(new Error('Selected offering is not the configured next class'), {
+          code: 'PROMOTION_OFFERING_INVALID',
+        });
+      }
+      if (targetOffering.sectionsEnabled && !input.sectionOfferingId) {
+        throw Object.assign(new Error('Select a target section for this class'), {
+          code: 'SECTION_REQUIRED',
+        });
+      }
+      if (!targetOffering.sectionsEnabled && input.sectionOfferingId) {
+        throw Object.assign(new Error('This class does not use sections'), {
+          code: 'SECTIONS_DISABLED',
+        });
+      }
+
+      if (input.sectionOfferingId) {
+        const [section] = await transaction
+          .select({ id: sectionOfferings.id })
+          .from(sectionOfferings)
+          .where(
+            and(
+              eq(sectionOfferings.institutionId, input.institutionId),
+              eq(sectionOfferings.id, input.sectionOfferingId),
+              eq(sectionOfferings.classOfferingId, targetOffering.id),
+              eq(sectionOfferings.schoolClassId, targetOffering.schoolClassId),
+              eq(sectionOfferings.academicSessionId, nextSession.id),
+            ),
+          )
+          .limit(1);
+        if (!section) {
+          throw Object.assign(
+            new Error('Selected section does not belong to the target class offering'),
+            {
+              code: 'SECTION_OFFERING_NOT_FOUND',
+            },
+          );
+        }
+      }
+
+      const [currentPlacement] = await transaction
+        .select({ id: studentPlacements.id, startsOn: studentPlacements.startsOn })
+        .from(studentPlacements)
+        .where(
+          and(
+            eq(studentPlacements.institutionId, input.institutionId),
+            eq(studentPlacements.studentEnrollmentId, current.enrollmentId),
+            eq(studentPlacements.studentId, input.studentId),
+            isNull(studentPlacements.endsOn),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!currentPlacement || current.sessionEndsOn < currentPlacement.startsOn) {
+        throw Object.assign(new Error('Current placement cannot be closed for promotion'), {
+          code: 'CURRENT_PLACEMENT_INVALID',
+        });
+      }
+
+      const [existing] = await transaction
+        .select({ id: studentEnrollments.id })
+        .from(studentEnrollments)
+        .where(
+          and(
+            eq(studentEnrollments.institutionId, input.institutionId),
+            eq(studentEnrollments.studentId, input.studentId),
+            eq(studentEnrollments.academicSessionId, nextSession.id),
+          ),
+        )
+        .limit(1);
+      if (existing) {
+        throw Object.assign(new Error('Student already has an enrolment in the target session'), {
+          code: 'STUDENT_ALREADY_ENROLLED_IN_SESSION',
+        });
+      }
+
+      await transaction
+        .update(studentEnrollments)
+        .set({ status: 'completed', endsOn: current.sessionEndsOn })
+        .where(eq(studentEnrollments.id, current.enrollmentId));
+      await transaction
+        .update(studentPlacements)
+        .set({ endsOn: current.sessionEndsOn })
+        .where(eq(studentPlacements.id, currentPlacement.id));
+      const cancelledTransfers = await transaction
+        .update(sectionTransferRequests)
+        .set({
+          status: 'cancelled',
+          decisionByUserId: input.actorUserId,
+          decisionReason: 'Student promoted to the next academic session',
+          decidedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(sectionTransferRequests.institutionId, input.institutionId),
+            eq(sectionTransferRequests.studentId, input.studentId),
+            eq(sectionTransferRequests.status, 'pending'),
+          ),
+        )
+        .returning({ id: sectionTransferRequests.id });
+
+      const [enrollment] = await transaction
+        .insert(studentEnrollments)
+        .values({
+          institutionId: input.institutionId,
+          studentId: input.studentId,
+          classOfferingId: targetOffering.id,
+          schoolClassId: targetOffering.schoolClassId,
+          academicSessionId: nextSession.id,
+          startsOn: nextSession.startsOn,
+          createdByUserId: input.actorUserId,
+        })
+        .returning({ id: studentEnrollments.id });
+      const [placement] = await transaction
+        .insert(studentPlacements)
+        .values({
+          institutionId: input.institutionId,
+          studentEnrollmentId: enrollment.id,
+          studentId: input.studentId,
+          classOfferingId: targetOffering.id,
+          schoolClassId: targetOffering.schoolClassId,
+          academicSessionId: nextSession.id,
+          sectionOfferingId: input.sectionOfferingId,
+          sectionsEnabled: targetOffering.sectionsEnabled,
+          startsOn: nextSession.startsOn,
+          approvedByUserId: input.actorUserId,
+        })
+        .returning({ id: studentPlacements.id });
+
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.promote',
+        resourceType: 'student',
+        resourceId: input.studentId,
+        metadata: {
+          previousEnrollmentId: current.enrollmentId,
+          previousPlacementId: currentPlacement.id,
+          enrollmentId: enrollment.id,
+          placementId: placement.id,
+          academicSessionId: nextSession.id,
+          schoolClassId: targetOffering.schoolClassId,
+          sectionOfferingId: input.sectionOfferingId ?? null,
+          startsOn: nextSession.startsOn,
+          cancelledTransferRequestIds: cancelledTransfers.map((transfer) => transfer.id),
+        },
+      });
+
+      return {
+        studentId: input.studentId,
+        enrollmentId: enrollment.id,
+        placementId: placement.id,
+        academicSessionId: nextSession.id,
+        schoolClassId: targetOffering.schoolClassId,
+        sectionOfferingId: input.sectionOfferingId ?? null,
+        startsOn: nextSession.startsOn,
+      };
+    });
+  },
+
   async listStudents(input) {
     const { institutionId, q, academicSessionId, classOfferingId, status, page, pageSize } = input;
     const studentFilters = [eq(students.institutionId, institutionId)];
@@ -756,6 +1225,41 @@ export const peopleRepository: PeopleRepository = {
       .where(and(...directoryFilters));
 
     return { rows, total: count };
+  },
+
+  async canTeacherAccessStudent(institutionId, actorUserId, studentId, onDate) {
+    const [assignment] = await db
+      .select({ id: teacherAssignments.id })
+      .from(studentPlacements)
+      .innerJoin(
+        teacherAssignments,
+        and(
+          eq(teacherAssignments.institutionId, studentPlacements.institutionId),
+          eq(teacherAssignments.classOfferingId, studentPlacements.classOfferingId),
+          sql`${teacherAssignments.sectionOfferingId} IS NOT DISTINCT FROM ${studentPlacements.sectionOfferingId}`,
+        ),
+      )
+      .innerJoin(
+        staff,
+        and(
+          eq(staff.institutionId, teacherAssignments.institutionId),
+          eq(staff.id, teacherAssignments.staffId),
+        ),
+      )
+      .where(
+        and(
+          eq(studentPlacements.institutionId, institutionId),
+          eq(studentPlacements.studentId, studentId),
+          lte(studentPlacements.startsOn, onDate),
+          or(isNull(studentPlacements.endsOn), gte(studentPlacements.endsOn, onDate)),
+          eq(staff.userId, actorUserId),
+          eq(staff.employmentStatus, 'active'),
+          lte(teacherAssignments.startsOn, onDate),
+          or(isNull(teacherAssignments.endsOn), gte(teacherAssignments.endsOn, onDate)),
+        ),
+      )
+      .limit(1);
+    return Boolean(assignment);
   },
 
   async getStudentDetail(institutionId, studentId, includeGuardians) {
@@ -1118,7 +1622,518 @@ export const peopleRepository: PeopleRepository = {
     });
   },
 
+  async requestSectionTransfer(input) {
+    return db.transaction(async (transaction) => {
+      const [student] = await transaction
+        .select({ id: students.id, fullName: students.fullName, status: students.status })
+        .from(students)
+        .where(
+          and(eq(students.institutionId, input.institutionId), eq(students.id, input.studentId)),
+        )
+        .for('update')
+        .limit(1);
+      if (!student) return undefined;
+      if (student.status !== 'active') {
+        throw Object.assign(new Error('Only active students can request a section transfer'), {
+          code: 'STUDENT_NOT_ACTIVE',
+        });
+      }
+
+      const [placement] = await transaction
+        .select({
+          id: studentPlacements.id,
+          studentEnrollmentId: studentPlacements.studentEnrollmentId,
+          classOfferingId: studentPlacements.classOfferingId,
+          schoolClassId: studentPlacements.schoolClassId,
+          academicSessionId: studentPlacements.academicSessionId,
+          sectionOfferingId: studentPlacements.sectionOfferingId,
+          sectionsEnabled: studentPlacements.sectionsEnabled,
+          startsOn: studentPlacements.startsOn,
+          currentSectionLabel: sectionOfferings.label,
+          sessionStatus: academicSessions.status,
+        })
+        .from(studentPlacements)
+        .innerJoin(
+          sectionOfferings,
+          and(
+            eq(sectionOfferings.institutionId, studentPlacements.institutionId),
+            eq(sectionOfferings.id, studentPlacements.sectionOfferingId),
+          ),
+        )
+        .innerJoin(
+          academicSessions,
+          and(
+            eq(academicSessions.institutionId, studentPlacements.institutionId),
+            eq(academicSessions.id, studentPlacements.academicSessionId),
+          ),
+        )
+        .where(
+          and(
+            eq(studentPlacements.institutionId, input.institutionId),
+            eq(studentPlacements.studentId, input.studentId),
+            lte(studentPlacements.startsOn, input.requestedOn),
+            isNull(studentPlacements.endsOn),
+            lte(academicSessions.startsOn, input.requestedOn),
+            gte(academicSessions.endsOn, input.requestedOn),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!placement || !placement.sectionsEnabled || !placement.sectionOfferingId) {
+        throw Object.assign(new Error('Student has no current section placement to transfer'), {
+          code: 'CURRENT_SECTION_PLACEMENT_NOT_FOUND',
+        });
+      }
+      if (placement.sessionStatus !== 'active') {
+        throw Object.assign(
+          new Error('Section transfers are available only in an active academic session'),
+          {
+            code: 'TRANSFER_SESSION_CLOSED',
+          },
+        );
+      }
+
+      const [assignment] = await transaction
+        .select({ id: teacherAssignments.id })
+        .from(teacherAssignments)
+        .innerJoin(
+          staff,
+          and(
+            eq(staff.institutionId, teacherAssignments.institutionId),
+            eq(staff.id, teacherAssignments.staffId),
+          ),
+        )
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(staff.userId, input.actorUserId),
+            eq(staff.employmentStatus, 'active'),
+            eq(teacherAssignments.classOfferingId, placement.classOfferingId),
+            eq(teacherAssignments.sectionOfferingId, placement.sectionOfferingId),
+            lte(teacherAssignments.startsOn, input.requestedOn),
+            or(
+              isNull(teacherAssignments.endsOn),
+              gte(teacherAssignments.endsOn, input.requestedOn),
+            ),
+          ),
+        )
+        .limit(1);
+      if (!assignment) {
+        throw Object.assign(new Error('Teacher is not assigned to the student current section'), {
+          code: 'TEACHER_NOT_ASSIGNED_TO_STUDENT',
+        });
+      }
+
+      const [targetSection] = await transaction
+        .select({ id: sectionOfferings.id, label: sectionOfferings.label })
+        .from(sectionOfferings)
+        .where(
+          and(
+            eq(sectionOfferings.institutionId, input.institutionId),
+            eq(sectionOfferings.id, input.requestedSectionOfferingId),
+            eq(sectionOfferings.classOfferingId, placement.classOfferingId),
+            eq(sectionOfferings.schoolClassId, placement.schoolClassId),
+            eq(sectionOfferings.academicSessionId, placement.academicSessionId),
+          ),
+        )
+        .limit(1);
+      if (!targetSection) {
+        throw Object.assign(new Error('Destination section is not in the current class offering'), {
+          code: 'TRANSFER_DESTINATION_INVALID',
+        });
+      }
+      if (targetSection.id === placement.sectionOfferingId) {
+        throw Object.assign(new Error('Student is already assigned to the requested section'), {
+          code: 'TRANSFER_DESTINATION_UNCHANGED',
+        });
+      }
+
+      const [pending] = await transaction
+        .select({ id: sectionTransferRequests.id })
+        .from(sectionTransferRequests)
+        .where(
+          and(
+            eq(sectionTransferRequests.institutionId, input.institutionId),
+            eq(sectionTransferRequests.currentPlacementId, placement.id),
+            eq(sectionTransferRequests.status, 'pending'),
+          ),
+        )
+        .limit(1);
+      if (pending) {
+        throw Object.assign(new Error('A transfer request is already pending for this placement'), {
+          code: 'TRANSFER_REQUEST_ALREADY_PENDING',
+        });
+      }
+
+      const [created] = await transaction
+        .insert(sectionTransferRequests)
+        .values({
+          institutionId: input.institutionId,
+          studentId: student.id,
+          schoolClassId: placement.schoolClassId,
+          classOfferingId: placement.classOfferingId,
+          academicSessionId: placement.academicSessionId,
+          currentPlacementId: placement.id,
+          currentSectionOfferingId: placement.sectionOfferingId,
+          requestedSectionOfferingId: targetSection.id,
+          requestedByUserId: input.actorUserId,
+          requestReason: input.requestReason,
+        })
+        .returning({
+          id: sectionTransferRequests.id,
+          createdAt: sectionTransferRequests.createdAt,
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.transfer.requested',
+        resourceType: 'student',
+        resourceId: student.id,
+        metadata: {
+          transferRequestId: created.id,
+          currentPlacementId: placement.id,
+          currentSectionOfferingId: placement.sectionOfferingId,
+          requestedSectionOfferingId: targetSection.id,
+          requestReason: input.requestReason ?? null,
+        },
+      });
+      return {
+        id: created.id,
+        studentId: student.id,
+        studentName: student.fullName,
+        currentPlacementId: placement.id,
+        currentSectionOfferingId: placement.sectionOfferingId,
+        currentSectionLabel: placement.currentSectionLabel,
+        requestedSectionOfferingId: targetSection.id,
+        requestedSectionLabel: targetSection.label,
+        status: 'pending',
+        requestReason: input.requestReason ?? null,
+        requestedByUserId: input.actorUserId,
+        createdAt: created.createdAt,
+        decisionByUserId: null,
+        decisionReason: null,
+        approvedEffectiveDate: null,
+        decidedAt: null,
+        resultingPlacementId: null,
+      } satisfies SectionTransferRequestResult;
+    });
+  },
+
+  async listSectionTransferRequests(institutionId, status = 'pending') {
+    const rows = await db
+      .select({
+        id: sectionTransferRequests.id,
+        studentId: sectionTransferRequests.studentId,
+        studentName: students.fullName,
+        currentPlacementId: sectionTransferRequests.currentPlacementId,
+        currentSectionOfferingId: sectionTransferRequests.currentSectionOfferingId,
+        requestedSectionOfferingId: sectionTransferRequests.requestedSectionOfferingId,
+        status: sectionTransferRequests.status,
+        requestReason: sectionTransferRequests.requestReason,
+        requestedByUserId: sectionTransferRequests.requestedByUserId,
+        createdAt: sectionTransferRequests.createdAt,
+        decisionByUserId: sectionTransferRequests.decisionByUserId,
+        decisionReason: sectionTransferRequests.decisionReason,
+        approvedEffectiveDate: sectionTransferRequests.approvedEffectiveDate,
+        decidedAt: sectionTransferRequests.decidedAt,
+        resultingPlacementId: sectionTransferRequests.resultingPlacementId,
+      })
+      .from(sectionTransferRequests)
+      .innerJoin(
+        students,
+        and(
+          eq(students.institutionId, sectionTransferRequests.institutionId),
+          eq(students.id, sectionTransferRequests.studentId),
+        ),
+      )
+      .where(
+        and(
+          eq(sectionTransferRequests.institutionId, institutionId),
+          eq(sectionTransferRequests.status, status),
+        ),
+      )
+      .orderBy(asc(sectionTransferRequests.createdAt), asc(sectionTransferRequests.id));
+    if (rows.length === 0) return [];
+    const sectionIds = [
+      ...new Set(
+        rows.flatMap((row) => [row.currentSectionOfferingId, row.requestedSectionOfferingId]),
+      ),
+    ];
+    const sections = await db
+      .select({ id: sectionOfferings.id, label: sectionOfferings.label })
+      .from(sectionOfferings)
+      .where(
+        and(
+          eq(sectionOfferings.institutionId, institutionId),
+          inArray(sectionOfferings.id, sectionIds),
+        ),
+      );
+    const labels = new Map(sections.map((section) => [section.id, section.label]));
+    return rows.map((row) => ({
+      ...row,
+      currentSectionLabel: labels.get(row.currentSectionOfferingId) ?? 'Unavailable section',
+      requestedSectionLabel: labels.get(row.requestedSectionOfferingId) ?? 'Unavailable section',
+    })) as SectionTransferRequestResult[];
+  },
+
+  async decideSectionTransfer(input) {
+    const requestId = await db.transaction(async (transaction) => {
+      const [candidate] = await transaction
+        .select({ studentId: sectionTransferRequests.studentId })
+        .from(sectionTransferRequests)
+        .where(
+          and(
+            eq(sectionTransferRequests.institutionId, input.institutionId),
+            eq(sectionTransferRequests.id, input.requestId),
+          ),
+        )
+        .limit(1);
+      if (!candidate) return undefined;
+
+      // Keep the lifecycle lock order consistent: student first, then request, then placement.
+      const [student] = await transaction
+        .select({ id: students.id, status: students.status })
+        .from(students)
+        .where(
+          and(
+            eq(students.institutionId, input.institutionId),
+            eq(students.id, candidate.studentId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!student || student.status !== 'active') {
+        throw Object.assign(new Error('Student is no longer active'), {
+          code: 'STUDENT_NOT_ACTIVE',
+        });
+      }
+
+      const [transfer] = await transaction
+        .select()
+        .from(sectionTransferRequests)
+        .where(
+          and(
+            eq(sectionTransferRequests.institutionId, input.institutionId),
+            eq(sectionTransferRequests.id, input.requestId),
+            eq(sectionTransferRequests.studentId, candidate.studentId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!transfer) return undefined;
+      if (transfer.status !== 'pending') {
+        throw Object.assign(new Error('Transfer request has already been decided'), {
+          code: 'TRANSFER_REQUEST_NOT_PENDING',
+        });
+      }
+
+      if (input.decision === 'rejected') {
+        await transaction
+          .update(sectionTransferRequests)
+          .set({
+            status: 'rejected',
+            decisionByUserId: input.actorUserId,
+            decisionReason: input.decisionReason,
+            decidedAt: new Date(),
+          })
+          .where(eq(sectionTransferRequests.id, transfer.id));
+        await transaction.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'student.transfer.rejected',
+          resourceType: 'student',
+          resourceId: student.id,
+          metadata: {
+            transferRequestId: transfer.id,
+            decisionReason: input.decisionReason ?? null,
+          },
+        });
+        return transfer.id;
+      }
+
+      if (!input.effectiveDate) {
+        throw Object.assign(new Error('Approval requires an explicit effective date'), {
+          code: 'TRANSFER_EFFECTIVE_DATE_REQUIRED',
+        });
+      }
+      if (input.effectiveDate < input.decidedOn) {
+        throw Object.assign(new Error('Retroactive transfer dates are not supported'), {
+          code: 'TRANSFER_EFFECTIVE_DATE_IN_PAST',
+        });
+      }
+
+      const [currentPlacement] = await transaction
+        .select({
+          id: studentPlacements.id,
+          studentEnrollmentId: studentPlacements.studentEnrollmentId,
+          studentId: studentPlacements.studentId,
+          classOfferingId: studentPlacements.classOfferingId,
+          schoolClassId: studentPlacements.schoolClassId,
+          academicSessionId: studentPlacements.academicSessionId,
+          sectionOfferingId: studentPlacements.sectionOfferingId,
+          sectionsEnabled: studentPlacements.sectionsEnabled,
+          startsOn: studentPlacements.startsOn,
+          sessionStartsOn: academicSessions.startsOn,
+          sessionEndsOn: academicSessions.endsOn,
+          sessionStatus: academicSessions.status,
+        })
+        .from(studentPlacements)
+        .innerJoin(
+          academicSessions,
+          and(
+            eq(academicSessions.institutionId, studentPlacements.institutionId),
+            eq(academicSessions.id, studentPlacements.academicSessionId),
+          ),
+        )
+        .where(
+          and(
+            eq(studentPlacements.institutionId, input.institutionId),
+            eq(studentPlacements.id, transfer.currentPlacementId),
+            eq(studentPlacements.studentId, transfer.studentId),
+            isNull(studentPlacements.endsOn),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (
+        !currentPlacement ||
+        currentPlacement.sectionOfferingId !== transfer.currentSectionOfferingId
+      ) {
+        throw Object.assign(
+          new Error('Student placement changed after this request was submitted'),
+          {
+            code: 'TRANSFER_REQUEST_STALE',
+          },
+        );
+      }
+      if (
+        currentPlacement.sessionStatus !== 'active' ||
+        input.effectiveDate <= currentPlacement.startsOn ||
+        input.effectiveDate > currentPlacement.sessionEndsOn
+      ) {
+        throw Object.assign(new Error('Effective date is outside the valid transfer window'), {
+          code: 'TRANSFER_EFFECTIVE_DATE_INVALID',
+        });
+      }
+
+      const [targetSection] = await transaction
+        .select({ id: sectionOfferings.id })
+        .from(sectionOfferings)
+        .where(
+          and(
+            eq(sectionOfferings.institutionId, input.institutionId),
+            eq(sectionOfferings.id, transfer.requestedSectionOfferingId),
+            eq(sectionOfferings.classOfferingId, currentPlacement.classOfferingId),
+            eq(sectionOfferings.schoolClassId, currentPlacement.schoolClassId),
+            eq(sectionOfferings.academicSessionId, currentPlacement.academicSessionId),
+          ),
+        )
+        .limit(1);
+      if (!targetSection) {
+        throw Object.assign(new Error('Requested destination section is no longer available'), {
+          code: 'TRANSFER_DESTINATION_INVALID',
+        });
+      }
+
+      const [conflictingAttendance] = await transaction
+        .select({ id: attendanceRecords.id })
+        .from(attendanceRecords)
+        .innerJoin(
+          attendanceSessions,
+          and(
+            eq(attendanceSessions.institutionId, attendanceRecords.institutionId),
+            eq(attendanceSessions.id, attendanceRecords.attendanceSessionId),
+          ),
+        )
+        .where(
+          and(
+            eq(attendanceRecords.institutionId, input.institutionId),
+            eq(attendanceRecords.studentPlacementId, currentPlacement.id),
+            gte(attendanceSessions.attendanceDate, input.effectiveDate),
+          ),
+        )
+        .limit(1);
+      if (conflictingAttendance) {
+        throw Object.assign(
+          new Error('Existing attendance is recorded on or after the transfer effective date'),
+          {
+            code: 'TRANSFER_ATTENDANCE_CONFLICT',
+          },
+        );
+      }
+
+      const previousDay = new Date(`${input.effectiveDate}T00:00:00.000Z`);
+      previousDay.setUTCDate(previousDay.getUTCDate() - 1);
+      const oldPlacementEnd = previousDay.toISOString().slice(0, 10);
+      await transaction
+        .update(studentPlacements)
+        .set({ endsOn: oldPlacementEnd })
+        .where(eq(studentPlacements.id, currentPlacement.id));
+      const [newPlacement] = await transaction
+        .insert(studentPlacements)
+        .values({
+          institutionId: input.institutionId,
+          studentEnrollmentId: currentPlacement.studentEnrollmentId,
+          studentId: transfer.studentId,
+          classOfferingId: currentPlacement.classOfferingId,
+          schoolClassId: currentPlacement.schoolClassId,
+          academicSessionId: currentPlacement.academicSessionId,
+          sectionOfferingId: targetSection.id,
+          sectionsEnabled: true,
+          startsOn: input.effectiveDate,
+          approvedByUserId: input.actorUserId,
+        })
+        .returning({ id: studentPlacements.id });
+      await transaction
+        .update(sectionTransferRequests)
+        .set({
+          status: 'approved',
+          decisionByUserId: input.actorUserId,
+          decisionReason: input.decisionReason,
+          approvedEffectiveDate: input.effectiveDate,
+          decidedAt: new Date(),
+          resultingPlacementId: newPlacement.id,
+        })
+        .where(eq(sectionTransferRequests.id, transfer.id));
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'student.transfer.approved',
+        resourceType: 'student',
+        resourceId: transfer.studentId,
+        metadata: {
+          transferRequestId: transfer.id,
+          previousPlacementId: currentPlacement.id,
+          resultingPlacementId: newPlacement.id,
+          previousSectionOfferingId: currentPlacement.sectionOfferingId,
+          requestedSectionOfferingId: targetSection.id,
+          effectiveDate: input.effectiveDate,
+          previousPlacementEndsOn: oldPlacementEnd,
+          decisionReason: input.decisionReason ?? null,
+        },
+      });
+      return transfer.id;
+    });
+    if (!requestId) return undefined;
+    const status = input.decision === 'approved' ? 'approved' : 'rejected';
+    const rows = await this.listSectionTransferRequests(input.institutionId, status);
+    return rows.find((row) => row.id === requestId);
+  },
+
   async archiveStudent(input) {
+    if (input.reason === 'other' && !input.otherReason?.trim()) {
+      throw Object.assign(new Error('An explanation is required for the other withdrawal reason'), {
+        code: 'WITHDRAWAL_REASON_REQUIRED',
+      });
+    }
+    if (input.reason !== 'other' && input.otherReason !== undefined) {
+      throw Object.assign(
+        new Error('Other withdrawal explanation is only valid for the other reason'),
+        {
+          code: 'WITHDRAWAL_REASON_INVALID',
+        },
+      );
+    }
     return db.transaction(async (transaction) => {
       const [student] = await transaction
         .select({ id: students.id, fullName: students.fullName, status: students.status })
@@ -1166,6 +2181,38 @@ export const peopleRepository: PeopleRepository = {
         });
       }
 
+      if (currentPlacements.length > 0) {
+        const [attendanceAfterWithdrawal] = await transaction
+          .select({ id: attendanceRecords.id })
+          .from(attendanceRecords)
+          .innerJoin(
+            attendanceSessions,
+            and(
+              eq(attendanceSessions.institutionId, attendanceRecords.institutionId),
+              eq(attendanceSessions.id, attendanceRecords.attendanceSessionId),
+            ),
+          )
+          .where(
+            and(
+              eq(attendanceRecords.institutionId, input.institutionId),
+              inArray(
+                attendanceRecords.studentPlacementId,
+                currentPlacements.map((placement) => placement.id),
+              ),
+              gt(attendanceSessions.attendanceDate, input.effectiveDate),
+            ),
+          )
+          .limit(1);
+        if (attendanceAfterWithdrawal) {
+          throw Object.assign(
+            new Error('Attendance is already recorded after the withdrawal effective date'),
+            {
+              code: 'WITHDRAWAL_AFTER_RECORDED_ATTENDANCE',
+            },
+          );
+        }
+      }
+
       await transaction
         .update(studentEnrollments)
         .set({ status: 'withdrawn', endsOn: input.effectiveDate })
@@ -1188,21 +2235,41 @@ export const peopleRepository: PeopleRepository = {
           ),
         );
 
+      const cancelledTransfers = await transaction
+        .update(sectionTransferRequests)
+        .set({
+          status: 'cancelled',
+          decisionByUserId: input.actorUserId,
+          decisionReason: 'Student withdrawn',
+          decidedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(sectionTransferRequests.institutionId, input.institutionId),
+            eq(sectionTransferRequests.studentId, student.id),
+            eq(sectionTransferRequests.status, 'pending'),
+          ),
+        )
+        .returning({ id: sectionTransferRequests.id });
+
       const [updated] = await transaction
         .update(students)
-        .set({ status: 'inactive', updatedAt: new Date() })
+        .set({ status: 'withdrawn', updatedAt: new Date() })
         .where(and(eq(students.institutionId, input.institutionId), eq(students.id, student.id)))
         .returning({ id: students.id, fullName: students.fullName, status: students.status });
       await transaction.insert(auditEvents).values({
         institutionId: input.institutionId,
         actorUserId: input.actorUserId,
-        action: 'student.archive',
+        action: 'student.withdraw',
         resourceType: 'student',
         resourceId: student.id,
         metadata: {
           status: updated.status,
           effectiveDate: input.effectiveDate,
+          reason: input.reason,
+          otherReason: input.otherReason ?? null,
           closedEnrollmentCount: activeEnrollments.length,
+          cancelledTransferRequestIds: cancelledTransfers.map((transfer) => transfer.id),
         },
       });
       return updated;
