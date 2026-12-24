@@ -30,6 +30,7 @@ const alphaAdminContext: InstitutionAuthContext = {
     'student.archive',
     'guardian.read',
     'guardian.create',
+    'guardian.update',
   ],
 };
 
@@ -254,6 +255,8 @@ function createMockPeopleRepository(): PeopleRepository {
               relationship: 'Mother',
               isPrimary: true,
               verifiedAt: null,
+              verificationMethod: null,
+              verifiedByUserId: null,
               id: UUID_GUARDIAN,
               fullName: 'Parent One',
               phone: '+919999999999',
@@ -263,6 +266,13 @@ function createMockPeopleRepository(): PeopleRepository {
         : [],
     })),
     listStudentGuardians: vi.fn(async () => []),
+    verifyGuardianRelationship: vi.fn(async (input) => ({
+      relationshipId: input.relationshipId,
+      verifiedAt: new Date('2026-12-24T08:00:00.000Z'),
+      verifiedByUserId: input.actorUserId,
+      verificationMethod: input.verificationMethod,
+      alreadyVerified: false,
+    })),
     attachGuardian: vi.fn(async (input) => ({
       id: UUID_GUARDIAN,
       fullName: input.fullName,
@@ -301,6 +311,16 @@ describe('student and guardian API access controls', () => {
     const response = await request(app)
       .post('/api/v1/people/students')
       .send({ fullName: 'Test Student' });
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('UNAUTHENTICATED');
+  });
+
+  it('requires authentication before verifying a guardian relationship', async () => {
+    const response = await request(app)
+      .post(
+        '/api/v1/people/students/44444444-4444-4444-8444-444444444444/guardians/77777777-7777-4777-8777-777777777777/verify',
+      )
+      .send({ verificationMethod: 'in_person' });
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHENTICATED');
   });
@@ -419,6 +439,64 @@ describe('student and guardian unit-level authorization and tenant context', () 
       .set('x-institution-slug', 'school-alpha')
       .send({ effectiveDate: '2026-06-01' });
     expect(deniedArchive.status).toBe(403);
+  });
+
+  it('enforces guardian.update, validates categories, and scopes verification to the active school', async () => {
+    const path =
+      '/api/v1/people/students/' + UUID_STUDENT + '/guardians/' + UUID_GUARDIAN + '/verify';
+    const teacherDenied = await request(app)
+      .post(path)
+      .set(
+        'Cookie',
+        'schoovanta_access=' + signAccessToken('user-alpha-teacher', 'sess-alpha-teacher'),
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({ verificationMethod: 'in_person' });
+    expect(teacherDenied.status).toBe(403);
+    expect(peopleRepo.verifyGuardianRelationship).not.toHaveBeenCalled();
+
+    const accountantDenied = await request(app)
+      .post(path)
+      .set(
+        'Cookie',
+        'schoovanta_access=' + signAccessToken('user-alpha-accountant', 'sess-alpha-accountant'),
+      )
+      .set('x-institution-slug', 'school-alpha')
+      .send({ verificationMethod: 'in_person' });
+    expect(accountantDenied.status).toBe(403);
+
+    const invalidMethod = await request(app)
+      .post(path)
+      .set('Cookie', 'schoovanta_access=' + signAccessToken('user-alpha-admin', 'sess-alpha-admin'))
+      .set('x-institution-slug', 'school-alpha')
+      .send({ verificationMethod: 'whatsapp_photo', institutionId: 'inst-beta' });
+    expect(invalidMethod.status).toBe(400);
+    expect(invalidMethod.body.error.code).toBe('VALIDATION_ERROR');
+    expect(peopleRepo.verifyGuardianRelationship).not.toHaveBeenCalled();
+
+    const verified = await request(app)
+      .post(path)
+      .set('Cookie', 'schoovanta_access=' + signAccessToken('user-alpha-admin', 'sess-alpha-admin'))
+      .set('x-institution-slug', 'school-alpha')
+      .send({ verificationMethod: 'document_sighted' });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.verificationMethod).toBe('document_sighted');
+    expect(peopleRepo.verifyGuardianRelationship).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-admin',
+      studentId: UUID_STUDENT,
+      relationshipId: UUID_GUARDIAN,
+      verificationMethod: 'document_sighted',
+    });
+
+    vi.mocked(peopleRepo.verifyGuardianRelationship).mockResolvedValueOnce(undefined);
+    const crossTenant = await request(app)
+      .post(path)
+      .set('Cookie', 'schoovanta_access=' + signAccessToken('user-alpha-admin', 'sess-alpha-admin'))
+      .set('x-institution-slug', 'school-alpha')
+      .send({ verificationMethod: 'in_person' });
+    expect(crossTenant.status).toBe(404);
+    expect(crossTenant.body.error.code).toBe('GUARDIAN_RELATIONSHIP_NOT_FOUND');
   });
 
   it('requires guardian.create permission when admitting a student with guardian details', async () => {

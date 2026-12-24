@@ -224,6 +224,13 @@ function createMockPeopleRepository(): PeopleRepository {
     listStudents: vi.fn(async () => ({ rows: [], total: 0 })),
     getStudentDetail: vi.fn(async () => undefined),
     listStudentGuardians: vi.fn(async () => undefined),
+    verifyGuardianRelationship: vi.fn(async (input) => ({
+      relationshipId: input.relationshipId,
+      verifiedAt: new Date(),
+      verifiedByUserId: input.actorUserId,
+      verificationMethod: input.verificationMethod,
+      alreadyVerified: false,
+    })),
     attachGuardian: vi.fn(async () => undefined),
     updateStudent: vi.fn(async () => undefined),
     archiveStudent: vi.fn(async () => undefined),

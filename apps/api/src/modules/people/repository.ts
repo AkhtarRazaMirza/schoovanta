@@ -19,7 +19,11 @@ import {
   teacherAssignments,
   users,
 } from '../../db/schema.js';
-import type { PeopleRepository } from './types.js';
+import type {
+  GuardianVerificationMethod,
+  PeopleRepository,
+  VerifyGuardianRelationshipInput,
+} from './types.js';
 
 export const peopleRepository: PeopleRepository = {
   async listAvailableStaffUsers(institutionId) {
@@ -814,6 +818,8 @@ export const peopleRepository: PeopleRepository = {
             relationship: guardianRelationships.relationship,
             isPrimary: guardianRelationships.isPrimary,
             verifiedAt: guardianRelationships.verifiedAt,
+            verificationMethod: guardianRelationships.verificationMethod,
+            verifiedByUserId: guardianRelationships.verifiedByUserId,
             id: guardianContacts.id,
             fullName: guardianContacts.fullName,
             phone: guardianContacts.phone,
@@ -836,7 +842,14 @@ export const peopleRepository: PeopleRepository = {
           .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName))
       : [];
 
-    return { ...student, enrollments, guardians };
+    return {
+      ...student,
+      enrollments,
+      guardians: guardians.map((guardian) => ({
+        ...guardian,
+        verificationMethod: guardian.verificationMethod as GuardianVerificationMethod | null,
+      })),
+    };
   },
 
   async listStudentGuardians(institutionId, studentId) {
@@ -853,6 +866,8 @@ export const peopleRepository: PeopleRepository = {
         relationship: guardianRelationships.relationship,
         isPrimary: guardianRelationships.isPrimary,
         verifiedAt: guardianRelationships.verifiedAt,
+        verificationMethod: guardianRelationships.verificationMethod,
+        verifiedByUserId: guardianRelationships.verifiedByUserId,
         id: guardianContacts.id,
         fullName: guardianContacts.fullName,
         phone: guardianContacts.phone,
@@ -872,7 +887,90 @@ export const peopleRepository: PeopleRepository = {
           eq(guardianRelationships.studentId, student.id),
         ),
       )
-      .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName));
+      .orderBy(desc(guardianRelationships.isPrimary), asc(guardianContacts.fullName))
+      .then((rows) =>
+        rows.map((guardian) => ({
+          ...guardian,
+          verificationMethod: guardian.verificationMethod as GuardianVerificationMethod | null,
+        })),
+      );
+  },
+  async verifyGuardianRelationship(input) {
+    return db.transaction(async (transaction) => {
+      const [relationship] = await transaction
+        .select({
+          id: guardianRelationships.id,
+          verifiedAt: guardianRelationships.verifiedAt,
+          verifiedByUserId: guardianRelationships.verifiedByUserId,
+          verificationMethod: guardianRelationships.verificationMethod,
+        })
+        .from(guardianRelationships)
+        .where(
+          and(
+            eq(guardianRelationships.institutionId, input.institutionId),
+            eq(guardianRelationships.studentId, input.studentId),
+            eq(guardianRelationships.id, input.relationshipId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+
+      if (!relationship) return undefined;
+      if (relationship.verifiedAt) {
+        return {
+          relationshipId: relationship.id,
+          verifiedAt: relationship.verifiedAt,
+          verifiedByUserId: relationship.verifiedByUserId,
+          verificationMethod: relationship.verificationMethod as
+            VerifyGuardianRelationshipInput['verificationMethod'] | null,
+          alreadyVerified: true,
+        };
+      }
+
+      const verifiedAt = new Date();
+      const [updated] = await transaction
+        .update(guardianRelationships)
+        .set({
+          verifiedAt,
+          verifiedByUserId: input.actorUserId,
+          verificationMethod: input.verificationMethod,
+        })
+        .where(
+          and(
+            eq(guardianRelationships.institutionId, input.institutionId),
+            eq(guardianRelationships.studentId, input.studentId),
+            eq(guardianRelationships.id, input.relationshipId),
+          ),
+        )
+        .returning({
+          id: guardianRelationships.id,
+          verifiedAt: guardianRelationships.verifiedAt,
+          verifiedByUserId: guardianRelationships.verifiedByUserId,
+          verificationMethod: guardianRelationships.verificationMethod,
+        });
+
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'guardian.relationship.verified',
+        resourceType: 'guardian_relationship',
+        resourceId: updated.id,
+        metadata: {
+          studentId: input.studentId,
+          relationshipId: updated.id,
+          verificationMethod: input.verificationMethod,
+        },
+      });
+
+      return {
+        relationshipId: updated.id,
+        verifiedAt: updated.verifiedAt!,
+        verifiedByUserId: updated.verifiedByUserId,
+        verificationMethod:
+          updated.verificationMethod as VerifyGuardianRelationshipInput['verificationMethod'],
+        alreadyVerified: false,
+      };
+    });
   },
 
   async attachGuardian(input) {

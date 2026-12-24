@@ -1,5 +1,6 @@
 import {
   boolean,
+  check,
   foreignKey,
   pgTable,
   uniqueIndex,
@@ -23,12 +24,19 @@ export const guardianRelationships = pgTable(
     relationship: varchar('relationship', { length: 60 }).notNull(),
     isPrimary: boolean('is_primary').default(false).notNull(),
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    verificationMethod: varchar('verification_method', { length: 40 }),
     verifiedByUserId: uuid('verified_by_user_id').references(() => users.id, {
       onDelete: 'set null',
     }),
     createdAt: createdAtColumn(),
   },
   (t) => [
+    check(
+      'guardian_relationship_verification_method_check',
+      sql.raw(
+        "verification_method IS NULL OR verification_method IN ('in_person', 'school_record', 'document_sighted', 'phone_confirmation', 'other_approved_process')",
+      ),
+    ),
     foreignKey({
       columns: [t.institutionId],
       foreignColumns: [institutions.id],
