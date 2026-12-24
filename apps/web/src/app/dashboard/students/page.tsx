@@ -28,6 +28,18 @@ type Section = {
   className: string;
   sectionCode: string;
 };
+type Guardian = {
+  relationshipId: string;
+  relationship: string;
+  isPrimary: boolean;
+  verifiedAt: string | null;
+  verificationMethod: string | null;
+  verifiedByUserId: string | null;
+  id: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+};
 type Student = {
   id: string;
   enrollmentId?: string | null;
@@ -41,6 +53,14 @@ type Student = {
 type Workspace = {
   user: { id: string; fullName: string; email: string };
   institution: { name: string; slug: string; roles: string[]; permissions: string[] };
+};
+
+const verificationMethodLabels: Record<string, string> = {
+  in_person: 'In-person confirmation',
+  school_record: 'Existing school records',
+  document_sighted: 'Document reviewed (no copy retained)',
+  phone_confirmation: 'Phone confirmation',
+  other_approved_process: 'Other school-approved process',
 };
 
 function today() {
@@ -65,6 +85,11 @@ export default function StudentsPage() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+  const [guardiansByStudent, setGuardiansByStudent] = useState<Record<string, Guardian[]>>({});
+  const [guardianLoading, setGuardianLoading] = useState(false);
+  const [guardianSavingId, setGuardianSavingId] = useState<string | null>(null);
+  const [verificationMethods, setVerificationMethods] = useState<Record<string, string>>({});
   const [form, setForm] = useState({
     admissionNumber: '',
     fullName: '',
@@ -233,6 +258,74 @@ export default function StudentsPage() {
       setError(cause instanceof Error ? cause.message : 'Unable to change student page.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadGuardians(studentId: string) {
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    setGuardianLoading(true);
+    setError('');
+    try {
+      const response = await apiFetch(
+        API_URL + '/api/v1/people/students/' + studentId + '/guardians',
+        {
+          credentials: 'include',
+          headers: { 'x-institution-slug': slug },
+          cache: 'no-store',
+        },
+      );
+      const result = (await response.json()) as ApiResult<Guardian[]>;
+      if (!response.ok) throw new Error(result.error?.message ?? 'Unable to load guardians.');
+      setGuardiansByStudent((current) => ({ ...current, [studentId]: result.data ?? [] }));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to load guardians.');
+    } finally {
+      setGuardianLoading(false);
+    }
+  }
+
+  async function toggleGuardians(studentId: string) {
+    if (expandedStudentId === studentId) {
+      setExpandedStudentId(null);
+      return;
+    }
+    setExpandedStudentId(studentId);
+    await loadGuardians(studentId);
+  }
+
+  async function verifyGuardian(studentId: string, relationshipId: string) {
+    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+    if (!slug) return;
+    setGuardianSavingId(relationshipId);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await apiFetch(
+        API_URL +
+          '/api/v1/people/students/' +
+          studentId +
+          '/guardians/' +
+          relationshipId +
+          '/verify',
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'x-institution-slug': slug },
+          body: JSON.stringify({
+            verificationMethod: verificationMethods[relationshipId] || 'in_person',
+          }),
+        },
+      );
+      const result = (await response.json()) as ApiResult<Guardian>;
+      if (!response.ok)
+        throw new Error(result.error?.message ?? 'Unable to verify this guardian relationship.');
+      await loadGuardians(studentId);
+      setSuccess('Guardian relationship verified and recorded.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to verify this guardian.');
+    } finally {
+      setGuardianSavingId(null);
     }
   }
 
@@ -571,41 +664,142 @@ export default function StudentsPage() {
             <div className="empty-students">Loading student records…</div>
           ) : students.length ? (
             students.map((student) => (
-              <article
-                className="student-table-row"
-                key={`${student.id}-${student.enrollmentId ?? 'none'}`}
+              <div
+                className="student-row-group"
+                key={student.id + '-' + (student.enrollmentId ?? 'none')}
               >
-                <div className="student-identity">
-                  <span className="student-avatar">
-                    {student.fullName
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((part) => part[0])
-                      .join('')
-                      .toUpperCase()}
+                <article
+                  className="student-table-row"
+                  key={`${student.id}-${student.enrollmentId ?? 'none'}`}
+                >
+                  <div className="student-identity">
+                    <span className="student-avatar">
+                      {student.fullName
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((part) => part[0])
+                        .join('')
+                        .toUpperCase()}
+                    </span>
+                    <span>
+                      <strong>{student.fullName}</strong>
+                      <small>{student.admissionNumber || 'No admission number'}</small>
+                      {workspace.institution.permissions.includes('guardian.read') ? (
+                        <button
+                          type="button"
+                          className="guardian-toggle"
+                          aria-expanded={expandedStudentId === student.id}
+                          onClick={() => void toggleGuardians(student.id)}
+                        >
+                          {expandedStudentId === student.id ? 'Hide guardians' : 'Manage guardians'}
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                  <span className="student-class">
+                    {student.className || 'Not enrolled'}
+                    {student.sectionLabel ? <small>Section {student.sectionLabel}</small> : null}
+                  </span>
+                  <span className="student-date">
+                    {new Date(`${student.admissionDate}T00:00:00`).toLocaleDateString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
                   </span>
                   <span>
-                    <strong>{student.fullName}</strong>
-                    <small>{student.admissionNumber || 'No admission number'}</small>
+                    <span className={`student-status status-${student.status}`}>
+                      {student.status}
+                    </span>
                   </span>
-                </div>
-                <span className="student-class">
-                  {student.className || 'Not enrolled'}
-                  {student.sectionLabel ? <small>Section {student.sectionLabel}</small> : null}
-                </span>
-                <span className="student-date">
-                  {new Date(`${student.admissionDate}T00:00:00`).toLocaleDateString('en-IN', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </span>
-                <span>
-                  <span className={`student-status status-${student.status}`}>
-                    {student.status}
-                  </span>
-                </span>
-              </article>
+                </article>
+                {expandedStudentId === student.id ? (
+                  <section
+                    className="guardian-management-panel"
+                    aria-label="Guardian relationships"
+                  >
+                    <div className="guardian-management-heading">
+                      <div>
+                        <h3>Guardian relationship verification</h3>
+                        <p>
+                          Staff-only verification. No parent account or self-service access is
+                          created.
+                        </p>
+                      </div>
+                    </div>
+                    {guardianLoading ? <p>Loading guardian records…</p> : null}
+                    {!guardianLoading && (guardiansByStudent[student.id] ?? []).length === 0 ? (
+                      <p>No guardian relationships are linked to this student.</p>
+                    ) : null}
+                    {(guardiansByStudent[student.id] ?? []).map((guardian) => (
+                      <div className="guardian-management-row" key={guardian.relationshipId}>
+                        <div>
+                          <strong>{guardian.fullName}</strong>
+                          <small>
+                            {guardian.relationship}
+                            {guardian.isPrimary ? ' · Primary' : ''}
+                          </small>
+                          {guardian.verifiedAt ? (
+                            <small className="guardian-verified-status">
+                              Verified ·{' '}
+                              {guardian.verificationMethod
+                                ? (verificationMethodLabels[guardian.verificationMethod] ??
+                                  guardian.verificationMethod)
+                                : 'Legacy verification'}{' '}
+                              ·{' '}
+                              {new Date(guardian.verifiedAt).toLocaleString('en-IN', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              })}
+                            </small>
+                          ) : (
+                            <small>Not verified</small>
+                          )}
+                        </div>
+                        {!guardian.verifiedAt &&
+                        workspace.institution.permissions.includes('guardian.update') ? (
+                          <div className="guardian-verification-actions">
+                            <label>
+                              Verification process
+                              <select
+                                value={verificationMethods[guardian.relationshipId] ?? 'in_person'}
+                                onChange={(event) =>
+                                  setVerificationMethods((current) => ({
+                                    ...current,
+                                    [guardian.relationshipId]: event.target.value,
+                                  }))
+                                }
+                              >
+                                <option value="in_person">In-person confirmation</option>
+                                <option value="school_record">Existing school records</option>
+                                <option value="document_sighted">
+                                  Document reviewed (no copy retained)
+                                </option>
+                                <option value="phone_confirmation">Phone confirmation</option>
+                                <option value="other_approved_process">
+                                  Other school-approved process
+                                </option>
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={guardianSavingId === guardian.relationshipId}
+                              onClick={() =>
+                                void verifyGuardian(student.id, guardian.relationshipId)
+                              }
+                            >
+                              {guardianSavingId === guardian.relationshipId
+                                ? 'Verifying…'
+                                : 'Verify relationship'}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </section>
+                ) : null}
+              </div>
             ))
           ) : (
             <div className="empty-students">
