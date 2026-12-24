@@ -26,6 +26,25 @@ type StaffRecord = {
   phone: string | null;
 };
 type AvailableUser = { id: string; email: string; fullName: string };
+type StaffInvitation = {
+  id: string;
+  invitedEmail: string;
+  intendedRole: string;
+  createdAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+};
+type InstitutionMembership = {
+  id: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  status: string;
+  joinedAt: string | null;
+  roles: string[];
+};
 type AcademicSession = {
   id: string;
   name: string;
@@ -73,6 +92,13 @@ export default function StaffPage() {
   const [staffRows, setStaffRows] = useState<StaffRecord[]>([]);
   const [staffSearch, setStaffSearch] = useState('');
   const [availableUsers, setAvailableUsers] = useState<AvailableUser[]>([]);
+  const [invitations, setInvitations] = useState<StaffInvitation[]>([]);
+  const [memberships, setMemberships] = useState<InstitutionMembership[]>([]);
+  const [inviteForm, setInviteForm] = useState({
+    invitedEmail: '',
+    intendedRole: 'teacher',
+  });
+  const [membershipReason, setMembershipReason] = useState('');
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [academicSessions, setAcademicSessions] = useState<AcademicSession[]>([]);
   const [classes, setClasses] = useState<ClassOffering[]>([]);
@@ -102,6 +128,10 @@ export default function StaffPage() {
   const canCreateStaff = permissions.includes('staff.create');
   const canUpdateStaff = permissions.includes('staff.update');
   const canArchiveStaff = permissions.includes('staff.archive');
+  const canInviteStaff = permissions.includes('membership.invite');
+  const canReadMemberships = permissions.includes('membership.read');
+  const canManageMembershipStatus = permissions.includes('membership.status.manage');
+  const canRevokeMembership = permissions.includes('membership.revoke');
   const canManageAssignments = permissions.includes('teacher_assignment.manage');
   const selectedClass = useMemo(
     () => classes.find((item) => item.offeringId === assignmentForm.classOfferingId),
@@ -129,6 +159,14 @@ export default function StaffPage() {
     const rows = await api<Assignment[]>('people/teacher-assignments', workspaceSlug);
     setAssignments(rows);
   }
+  async function reloadInvitations(workspaceSlug: string) {
+    const rows = await api<StaffInvitation[]>('people/invitations', workspaceSlug);
+    setInvitations(rows);
+  }
+  async function reloadMemberships(workspaceSlug: string) {
+    const rows = await api<InstitutionMembership[]>('institutions/memberships', workspaceSlug);
+    setMemberships(rows);
+  }
   async function loadSessionClasses(workspaceSlug: string, nextSessionId: string) {
     const [classRows, sectionRows] = await Promise.all([
       api<ClassOffering[]>(`school/classes?academicSessionId=${nextSessionId}`, workspaceSlug),
@@ -154,6 +192,9 @@ export default function StaffPage() {
         const jobs: Promise<unknown>[] = [];
         if (context.institution.permissions.includes('staff.read'))
           jobs.push(reloadStaff(workspaceSlug));
+        if (context.institution.permissions.includes('membership.read')) {
+          jobs.push(reloadInvitations(workspaceSlug), reloadMemberships(workspaceSlug));
+        }
         if (context.institution.permissions.includes('staff.create'))
           jobs.push(
             api<AvailableUser[]>('people/available-staff-users', workspaceSlug).then((rows) => {
@@ -238,7 +279,100 @@ export default function StaffPage() {
     }
   }
 
+  async function createInvitation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api('people/invitations', slug, {
+        method: 'POST',
+        body: JSON.stringify(inviteForm),
+      });
+      setInviteForm({ invitedEmail: '', intendedRole: 'teacher' });
+      await reloadInvitations(slug);
+      setSuccess('Invitation created and queued for delivery.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to create invitation.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function mutateInvitation(invitation: StaffInvitation, action: 'revoke' | 'reissue') {
+    if (
+      action === 'revoke' &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Revoke the invitation for ${invitation.invitedEmail}? Its current link will stop working.`,
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api(`people/invitations/${invitation.id}/${action}`, slug, { method: 'POST' });
+      await reloadInvitations(slug);
+      setSuccess(
+        action === 'revoke' ? 'Invitation revoked.' : 'A new invitation was queued for delivery.',
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to update invitation.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeMembershipStatus(
+    membership: InstitutionMembership,
+    action: 'suspend' | 'reactivate' | 'revoke',
+  ) {
+    if (
+      action === 'revoke' &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        membership.roles.includes('school_owner')
+          ? `Permanently revoke ${membership.fullName}'s School Owner access? This may vacate the owner seat and restrict the institution.`
+          : `Permanently revoke ${membership.fullName}'s school access? This cannot be reactivated.`,
+      )
+    ) {
+      return;
+    }
+    if (membershipReason.trim().length < 3) {
+      setError('Enter a reason of at least 3 characters before changing membership access.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api(`institutions/memberships/${membership.id}/status`, slug, {
+        method: 'POST',
+        body: JSON.stringify({ action, reason: membershipReason.trim() }),
+      });
+      setMembershipReason('');
+      await reloadMemberships(slug);
+      setSuccess(
+        `Membership ${action === 'suspend' ? 'suspended' : action === 'reactivate' ? 'reactivated' : 'revoked'}.`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to update membership.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function archiveStaff(record: StaffRecord) {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Archive ${record.fullName}? Active teaching assignments will end and linked school access will be suspended.`,
+      )
+    ) {
+      return;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
@@ -247,8 +381,14 @@ export default function StaffPage() {
         method: 'POST',
         body: JSON.stringify({ effectiveDate: archiveDates[record.id] || today() }),
       });
-      await Promise.all([reloadStaff(slug), reloadAssignments(slug)]);
-      setSuccess(`${record.fullName} archived and active teaching assignments ended.`);
+      await Promise.all([
+        reloadStaff(slug),
+        reloadAssignments(slug),
+        ...(canReadMemberships ? [reloadMemberships(slug)] : []),
+      ]);
+      setSuccess(
+        `${record.fullName} archived, teaching assignments ended, and linked school access suspended where applicable.`,
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to archive staff member.');
     } finally {
@@ -529,6 +669,185 @@ export default function StaffPage() {
             <p className="fee-muted">No staff members match “{staffSearch}”. Try another search.</p>
           ) : null}
         </section>
+
+        {canInviteStaff || canReadMemberships ? (
+          <section className="student-form-card staff-directory-panel">
+            <div className="form-card-heading">
+              <div>
+                <p className="eyebrow">ACCESS MANAGEMENT</p>
+                <h3>Staff invitations</h3>
+                <p>Invite school staff and review the state of existing invitations.</p>
+              </div>
+              <span className="fee-card-count">{invitations.length} invitations</span>
+            </div>
+            {canInviteStaff ? (
+              <form className="staff-create-form" onSubmit={createInvitation}>
+                <label>
+                  Staff email
+                  <input
+                    type="email"
+                    value={inviteForm.invitedEmail}
+                    onChange={(event) =>
+                      setInviteForm({ ...inviteForm, invitedEmail: event.target.value })
+                    }
+                    required
+                    maxLength={254}
+                    placeholder="staff@school.edu"
+                  />
+                </label>
+                <label>
+                  School role
+                  <select
+                    value={inviteForm.intendedRole}
+                    onChange={(event) =>
+                      setInviteForm({ ...inviteForm, intendedRole: event.target.value })
+                    }
+                  >
+                    {workspace.institution.roles.includes('school_owner') ? (
+                      <option value="principal">Principal</option>
+                    ) : null}
+                    <option value="school_administrator">School administrator</option>
+                    <option value="accountant">Accountant</option>
+                    <option value="teacher">Teacher</option>
+                  </select>
+                </label>
+                <button className="primary-action" type="submit" disabled={saving}>
+                  {saving ? 'Sending…' : 'Create invitation'}
+                </button>
+              </form>
+            ) : null}
+            <div className="teacher-assignment-list">
+              {invitations.map((invitation) => {
+                const canManageInvitation =
+                  workspace.institution.roles.includes('school_owner') ||
+                  (workspace.institution.roles.includes('principal') &&
+                    invitation.intendedRole !== 'principal');
+                return (
+                  <article className="teacher-assignment-row" key={invitation.id}>
+                    <div>
+                      <strong>{invitation.invitedEmail}</strong>
+                      <small>{invitation.intendedRole.replaceAll('_', ' ')}</small>
+                      <small>Expires {new Date(invitation.expiresAt).toLocaleString()}</small>
+                    </div>
+                    <div className="staff-directory-actions">
+                      <span
+                        className={`student-status ${
+                          invitation.status === 'pending' || invitation.status === 'accepted'
+                            ? 'status-active'
+                            : 'status-inactive'
+                        }`}
+                      >
+                        {invitation.status}
+                      </span>
+                      {canInviteStaff && canManageInvitation && invitation.status === 'pending' ? (
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() => void mutateInvitation(invitation, 'revoke')}
+                          disabled={saving}
+                        >
+                          Revoke
+                        </button>
+                      ) : null}
+                      {canInviteStaff &&
+                      canManageInvitation &&
+                      (invitation.status === 'expired' || invitation.status === 'revoked') ? (
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() => void mutateInvitation(invitation, 'reissue')}
+                          disabled={saving}
+                        >
+                          Reissue
+                        </button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+              {!invitations.length ? <p className="fee-muted">No invitations yet.</p> : null}
+            </div>
+          </section>
+        ) : null}
+
+        {canReadMemberships ? (
+          <section className="student-form-card staff-directory-panel">
+            <div className="form-card-heading">
+              <div>
+                <p className="eyebrow">SCHOOL ACCESS</p>
+                <h3>Memberships</h3>
+                <p>Review school accounts and manage access according to your permissions.</p>
+              </div>
+              <span className="fee-card-count">{memberships.length} memberships</span>
+            </div>
+            {canManageMembershipStatus || canRevokeMembership ? (
+              <label className="staff-account-field">
+                Reason for access change
+                <input
+                  value={membershipReason}
+                  onChange={(event) => setMembershipReason(event.target.value)}
+                  minLength={3}
+                  maxLength={500}
+                  placeholder="Enter a clear reason (required)"
+                />
+              </label>
+            ) : null}
+            <div className="teacher-assignment-list">
+              {memberships.map((membership) => (
+                <article className="teacher-assignment-row" key={membership.id}>
+                  <div>
+                    <strong>{membership.fullName}</strong>
+                    <small>{membership.email}</small>
+                    <small>
+                      {membership.roles.map((role) => role.replaceAll('_', ' ')).join(' · ') ||
+                        'No active role'}
+                    </small>
+                  </div>
+                  <div className="staff-directory-actions">
+                    <span
+                      className={`student-status ${
+                        membership.status === 'active' ? 'status-active' : 'status-inactive'
+                      }`}
+                    >
+                      {membership.status}
+                    </span>
+                    {canManageMembershipStatus && membership.status === 'active' ? (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void changeMembershipStatus(membership, 'suspend')}
+                        disabled={saving || membershipReason.trim().length < 3}
+                      >
+                        Suspend
+                      </button>
+                    ) : null}
+                    {canManageMembershipStatus && membership.status === 'suspended' ? (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void changeMembershipStatus(membership, 'reactivate')}
+                        disabled={saving || membershipReason.trim().length < 3}
+                      >
+                        Reactivate
+                      </button>
+                    ) : null}
+                    {canRevokeMembership && membership.status !== 'revoked' ? (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void changeMembershipStatus(membership, 'revoke')}
+                        disabled={saving || membershipReason.trim().length < 3}
+                      >
+                        Revoke access
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+              {!memberships.length ? <p className="fee-muted">No memberships found.</p> : null}
+            </div>
+          </section>
+        ) : null}
 
         {canManageAssignments ? (
           <section className="student-form-card teacher-assignment-panel">
