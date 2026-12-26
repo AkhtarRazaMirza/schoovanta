@@ -317,7 +317,9 @@ export const platformRepository: PlatformRepository = {
         );
       const distinctOwners = new Set(activeSeats.map((s) => s.userId).filter(Boolean));
       const nextStatus: 'active' | 'restricted' =
-        activeSeats.length === 2 && distinctOwners.size === 2 ? 'active' : 'restricted';
+        activeSeats.length >= 1 && distinctOwners.size === activeSeats.length
+          ? 'active'
+          : 'restricted';
 
       await tx
         .update(institutions)

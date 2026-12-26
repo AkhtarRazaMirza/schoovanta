@@ -751,8 +751,8 @@ export const authRepository: AuthRepository = {
           const activeSeats = updatedSeats.filter((s) => s.status === 'active' && s.userId);
           const distinctOwners = new Set(activeSeats.map((s) => s.userId));
           if (
-            activeSeats.length === 2 &&
-            distinctOwners.size === 2 &&
+            activeSeats.length >= 1 &&
+            distinctOwners.size === activeSeats.length &&
             institution &&
             (institution.status === 'onboarding_pending' || institution.status === 'restricted')
           ) {
@@ -766,7 +766,10 @@ export const authRepository: AuthRepository = {
               action: 'institution.activated',
               resourceType: 'institution',
               resourceId: invitation.institutionId,
-              metadata: { activeOwners: 2 },
+              metadata: {
+                activeOwners: distinctOwners.size,
+                activationRule: 'first_owner_acceptance',
+              },
             });
           }
         } else {

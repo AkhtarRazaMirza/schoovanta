@@ -61,3 +61,5 @@ export * from './schema/finance/payment-receipts.js';
 export * from './schema/finance/payment-allocation-reversals.js';
 export * from './schema/finance/payment-receipt-voids.js';
 export * from './schema/finance/daily-payment-reconciliations.js';
+
+export * from './schema/platform/school-registration-requests.js';

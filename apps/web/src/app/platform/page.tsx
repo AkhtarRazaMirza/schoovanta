@@ -61,12 +61,31 @@ type ServiceCheck = {
   checkedAt: string | null;
   detail: string;
 };
-type Tab = 'overview' | 'institutions' | 'monitoring' | 'security' | 'support' | 'audit';
+type Tab =
+  'overview' | 'institutions' | 'school-requests' | 'monitoring' | 'security' | 'support' | 'audit';
 type InstitutionAction = { institution: Institution; action: 'suspend' | 'restore' };
+type SchoolRegistrationRequest = {
+  id: string;
+  schoolName: string;
+  ownerName: string;
+  ownerEmail: string;
+  secondOwnerEmail: string | null;
+  phone: string;
+  location: string;
+  message: string | null;
+  status: string;
+  createdAt: string;
+  rejectionReason: string | null;
+};
+type SchoolRequestAction = {
+  request: SchoolRegistrationRequest;
+  action: 'review' | 'approve' | 'reject';
+};
 
 const navigation: Array<{ id: Tab; label: string; icon: string }> = [
   { id: 'overview', label: 'Overview', icon: '◫' },
   { id: 'institutions', label: 'Institutions', icon: '⌂' },
+  { id: 'school-requests', label: 'School requests', icon: '✉' },
   { id: 'monitoring', label: 'Monitoring', icon: '⌁' },
   { id: 'security', label: 'Security', icon: '◇' },
   { id: 'support', label: 'Support access', icon: '◉' },
@@ -89,6 +108,13 @@ export default function PlatformOwnerHomePage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('overview');
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [schoolRequests, setSchoolRequests] = useState<SchoolRegistrationRequest[]>([]);
+  const [schoolRequestAction, setSchoolRequestAction] = useState<SchoolRequestAction | null>(null);
+  const [schoolRequestTotp, setSchoolRequestTotp] = useState('');
+  const [schoolRequestReason, setSchoolRequestReason] = useState('');
+  const [schoolRequestSlug, setSchoolRequestSlug] = useState('');
+  const [schoolRequestError, setSchoolRequestError] = useState('');
+  const [schoolRequestBusy, setSchoolRequestBusy] = useState(false);
   const [serviceChecks, setServiceChecks] = useState<Record<'api' | 'database', ServiceCheck>>({
     api: { status: 'checking', checkedAt: null, detail: 'Waiting for health check.' },
     database: { status: 'checking', checkedAt: null, detail: 'Waiting for readiness check.' },
@@ -136,6 +162,7 @@ export default function PlatformOwnerHomePage() {
     setErrors({});
     const requests = [
       ['overview', '/overview'],
+      ['schoolRequests', '/school-requests'],
       ['audit', `/audit?page=${auditPage}&pageSize=100`],
       ['support', '/support-grants/history?page=1&pageSize=20'],
       ['security', '/notifications'],
@@ -192,6 +219,8 @@ export default function PlatformOwnerHomePage() {
         continue;
       }
       if (result.key === 'overview') setOverview(result.data as unknown as Overview);
+      if (result.key === 'schoolRequests')
+        setSchoolRequests((result.data.requests as SchoolRegistrationRequest[]) ?? []);
       if (result.key === 'audit') setAudit((result.data.events as AuditEvent[]) ?? []);
       if (result.key === 'support') setGrants((result.data.grants as SupportGrant[]) ?? []);
       if (result.key === 'security')
@@ -286,6 +315,63 @@ export default function PlatformOwnerHomePage() {
         .length,
     [notifications],
   );
+
+  async function submitSchoolRequestAction() {
+    if (!schoolRequestAction) return;
+    if (!/^\d{6}$/.test(schoolRequestTotp)) {
+      setSchoolRequestError('Enter the current 6-digit authenticator code.');
+      return;
+    }
+    if (schoolRequestAction.action === 'reject' && schoolRequestReason.trim().length < 3) {
+      setSchoolRequestError('Enter a rejection reason with at least 3 characters.');
+      return;
+    }
+    if (schoolRequestAction.action === 'approve' && schoolRequestSlug.trim().length < 2) {
+      setSchoolRequestError('Enter a valid school URL slug.');
+      return;
+    }
+    setSchoolRequestBusy(true);
+    setSchoolRequestError('');
+    try {
+      const actionName = `platform.school_registration.${schoolRequestAction.action}`;
+      const challengeResponse = await apiFetch(`${API_URL}/api/v1/platform/mfa/challenges`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: actionName, code: schoolRequestTotp }),
+      });
+      const challengeBody = (await challengeResponse.json()) as ApiResult<{ challengeId: string }>;
+      if (!challengeResponse.ok || !challengeBody.data?.challengeId)
+        throw new Error(challengeBody.error?.message ?? 'Fresh MFA verification failed.');
+      const payload: Record<string, string> = { challengeId: challengeBody.data.challengeId };
+      if (schoolRequestAction.action === 'reject') payload.reason = schoolRequestReason.trim();
+      if (schoolRequestAction.action === 'approve')
+        payload.slug = schoolRequestSlug.trim().toLowerCase();
+      const response = await apiFetch(
+        `${API_URL}/api/v1/platform/school-requests/${schoolRequestAction.request.id}/${schoolRequestAction.action}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      );
+      const body = (await response.json()) as ApiResult<{
+        status?: string;
+        invitationCount?: number;
+      }>;
+      if (!response.ok) throw new Error(body.error?.message ?? 'School request action failed.');
+      setSchoolRequestAction(null);
+      setSchoolRequestTotp('');
+      setSchoolRequestReason('');
+      setSchoolRequestSlug('');
+      await loadDashboard();
+    } catch (error) {
+      setSchoolRequestError(
+        error instanceof Error ? error.message : 'School request action failed.',
+      );
+    } finally {
+      setSchoolRequestBusy(false);
+    }
+  }
 
   async function submitInstitutionAction() {
     if (!institutionAction) return;
@@ -808,6 +894,96 @@ export default function PlatformOwnerHomePage() {
             />
           </section>
         ) : null}
+        {tab === 'school-requests' ? (
+          <section className="platform-panel">
+            <div className="platform-panel-heading">
+              <div>
+                <span>PUBLIC ONBOARDING</span>
+                <h3>School registration requests</h3>
+              </div>
+              <p className="platform-muted">
+                Approval creates the institution and queues owner invitations.
+              </p>
+            </div>
+            {errors.schoolRequests ? (
+              <p className="platform-alert" role="alert">
+                {errors.schoolRequests}
+              </p>
+            ) : null}
+            {schoolRequests.length === 0 ? (
+              <p className="platform-empty">No school registration requests have been submitted.</p>
+            ) : (
+              schoolRequests.map((item) => (
+                <article className="platform-record-row" key={item.id}>
+                  <div>
+                    <strong>{item.schoolName}</strong>
+                    <small>
+                      {item.ownerName} · {item.ownerEmail}
+                      {item.secondOwnerEmail ? ` · Second owner: ${item.secondOwnerEmail}` : ''}
+                    </small>
+                    <small>
+                      {item.phone} · {item.location} · Submitted {formatDate(item.createdAt)}
+                    </small>
+                    {item.message ? <small>{item.message}</small> : null}
+                    {item.rejectionReason ? <small>Reason: {item.rejectionReason}</small> : null}
+                  </div>
+                  <div className="platform-support-actions">
+                    <span className={statusClass(item.status)}>
+                      {item.status.replaceAll('_', ' ')}
+                    </span>
+                    {item.status === 'pending' ? (
+                      <button
+                        type="button"
+                        className="platform-row-action"
+                        onClick={() => {
+                          setSchoolRequestAction({ request: item, action: 'review' });
+                          setSchoolRequestTotp('');
+                          setSchoolRequestError('');
+                        }}
+                      >
+                        Start review
+                      </button>
+                    ) : null}
+                    {['pending', 'under_review'].includes(item.status) ? (
+                      <>
+                        <button
+                          type="button"
+                          className="platform-row-action"
+                          onClick={() => {
+                            setSchoolRequestAction({ request: item, action: 'approve' });
+                            setSchoolRequestSlug(
+                              item.schoolName
+                                .toLowerCase()
+                                .trim()
+                                .replace(/[^a-z0-9]+/g, '-')
+                                .replace(/^-|-$/g, ''),
+                            );
+                            setSchoolRequestTotp('');
+                            setSchoolRequestError('');
+                          }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="platform-row-action"
+                          onClick={() => {
+                            setSchoolRequestAction({ request: item, action: 'reject' });
+                            setSchoolRequestReason('');
+                            setSchoolRequestTotp('');
+                            setSchoolRequestError('');
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </article>
+              ))
+            )}
+          </section>
+        ) : null}
         {tab === 'security' ? (
           <section className="platform-panel">
             <div className="platform-panel-heading">
@@ -1168,6 +1344,122 @@ export default function PlatformOwnerHomePage() {
                 Sensitive metadata is automatically redacted unless your account has the required
                 inspection permission.
               </p>
+            </section>
+          </div>
+        ) : null}
+
+        {schoolRequestAction ? (
+          <div className="platform-modal-backdrop" role="presentation">
+            <section
+              className="platform-action-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="school-request-action-title"
+            >
+              <div className="platform-panel-heading">
+                <div>
+                  <span>SCHOOL REGISTRATION</span>
+                  <h3 id="school-request-action-title">
+                    {schoolRequestAction.action === 'review'
+                      ? 'Start request review'
+                      : schoolRequestAction.action === 'approve'
+                        ? 'Approve school request'
+                        : 'Reject school request'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close dialog"
+                  disabled={schoolRequestBusy}
+                  onClick={() => setSchoolRequestAction(null)}
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="platform-dialog-warning">
+                {schoolRequestAction.action === 'approve'
+                  ? 'Approval creates the institution in onboarding-pending status and sends invitations to the supplied owner email addresses. The first owner acceptance activates the school.'
+                  : schoolRequestAction.action === 'reject'
+                    ? 'The request will be retained with its rejection reason for audit history.'
+                    : 'This marks the request as under review. It does not create an institution.'}
+              </p>
+              {schoolRequestAction.action === 'approve' ? (
+                <>
+                  <label className="platform-field-label" htmlFor="school-request-slug">
+                    School URL slug
+                  </label>
+                  <input
+                    id="school-request-slug"
+                    value={schoolRequestSlug}
+                    onChange={(event) =>
+                      setSchoolRequestSlug(
+                        event.target.value
+                          .toLowerCase()
+                          .replace(/[^a-z0-9-]/g, '-')
+                          .replace(/-+/g, '-')
+                          .replace(/^-|-$/g, ''),
+                      )
+                    }
+                    maxLength={100}
+                  />
+                </>
+              ) : null}
+              {schoolRequestAction.action === 'reject' ? (
+                <>
+                  <label className="platform-field-label" htmlFor="school-request-reason">
+                    Rejection reason
+                  </label>
+                  <textarea
+                    id="school-request-reason"
+                    value={schoolRequestReason}
+                    onChange={(event) => setSchoolRequestReason(event.target.value)}
+                    maxLength={500}
+                    rows={3}
+                  />
+                </>
+              ) : null}
+              <label className="platform-field-label" htmlFor="school-request-totp">
+                Current authenticator code
+              </label>
+              <input
+                id="school-request-totp"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={schoolRequestTotp}
+                onChange={(event) =>
+                  setSchoolRequestTotp(event.target.value.replace(/\D/g, '').slice(0, 6))
+                }
+                placeholder="6-digit code"
+              />
+              {schoolRequestError ? (
+                <p className="platform-alert" role="alert">
+                  {schoolRequestError}
+                </p>
+              ) : null}
+              <div className="platform-dialog-actions">
+                <button
+                  type="button"
+                  disabled={schoolRequestBusy}
+                  onClick={() => setSchoolRequestAction(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={schoolRequestBusy}
+                  onClick={() => void submitSchoolRequestAction()}
+                >
+                  {schoolRequestBusy
+                    ? 'Submitting…'
+                    : schoolRequestAction.action === 'review'
+                      ? 'Verify and mark under review'
+                      : schoolRequestAction.action === 'approve'
+                        ? 'Verify and approve'
+                        : 'Verify and reject'}
+                </button>
+              </div>
             </section>
           </div>
         ) : null}

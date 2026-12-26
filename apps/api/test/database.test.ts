@@ -672,7 +672,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
     const instId = created.institutionId;
 
     try {
-      // 1st owner accepts -> institution remains onboarding_pending
+      // 1st owner accepts -> institution becomes active; second owner is optional
       const acc1 = await authRepository.acceptInvitation!(
         hashInvitationToken(token1),
         new Date(),
@@ -688,9 +688,9 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
         .select({ status: institutions.status })
         .from(institutions)
         .where(eq(institutions.id, instId));
-      expect(afterFirst?.status).toBe('onboarding_pending');
+      expect(afterFirst?.status).toBe('active');
 
-      // 2nd owner accepts -> institution atomically becomes active
+      // 2nd owner may accept later and joins an already active institution
       const acc2 = await authRepository.acceptInvitation!(
         hashInvitationToken(token2),
         new Date(),
@@ -708,7 +708,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
         .where(eq(institutions.id, instId));
       expect(afterSecond?.status).toBe('active');
 
-      // Revoking Owner 1 membership -> sets membership_roles.revoked_at, vacates seat, transitions to restricted
+      // Revoking Owner 1 leaves the remaining active owner in full control
       if (acc1.status === 'accepted' && acc2.status === 'accepted') {
         const [m1] = await db
           .select({ id: institutionMemberships.id })
@@ -729,7 +729,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
         });
         expect(revokeRes).toEqual({
           ok: true,
-          institutionStatus: 'restricted',
+          institutionStatus: 'active',
           membershipStatus: 'revoked',
         });
 

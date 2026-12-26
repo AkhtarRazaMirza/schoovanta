@@ -15,22 +15,13 @@ export interface CreateInstitutionInput {
   timezone: string;
   locale: string;
   currency: string;
-  invitations: [
-    {
-      id?: string;
-      email: string;
-      tokenHash: string;
-      encryptedOutbox: EncryptedBlob;
-      providerIdempotencyKey: string;
-    },
-    {
-      id?: string;
-      email: string;
-      tokenHash: string;
-      encryptedOutbox: EncryptedBlob;
-      providerIdempotencyKey: string;
-    },
-  ];
+  invitations: Array<{
+    id?: string;
+    email: string;
+    tokenHash: string;
+    encryptedOutbox: EncryptedBlob;
+    providerIdempotencyKey: string;
+  }>;
   now: Date;
 }
 
@@ -49,7 +40,7 @@ export interface InstitutionsRepository {
   createOnboardingInstitution(
     input: CreateInstitutionInput,
   ): Promise<
-    | { ok: true; institutionId: string; invitationIds: [string, string] }
+    | { ok: true; institutionId: string; invitationIds: string[] }
     | { ok: false; reason: 'slug_exists' }
   >;
   listMyWorkspaces(userId: string): Promise<WorkspaceSummary[]>;

@@ -72,6 +72,8 @@ export const OPTIONAL_INSTITUTION_SCOPE_EXCEPTIONS: Readonly<Record<string, stri
     'Shared platform audit stream: institution_id is optional for global platform events; any support-access grant reference requires institution_id via platform_audit_support_grant_requires_institution_check and is paired with a composite tenant FK.',
   platform_mfa_challenges:
     'Shared platform MFA challenge: institution_id is optional context; the schema declares ON DELETE SET NULL so the challenge remains scoped to the platform user/factor if the institution is removed.',
+  school_registration_requests:
+    'Global public registration record: institution_id is nullable and is populated only after Platform Owner approval creates the institution.',
 };
 
 export interface SchemaOwnershipInventories {
@@ -271,9 +273,9 @@ export function evaluateSchemaAudit(
     }
   }
 
-  if (optionalKeys.length !== 2) {
+  if (optionalKeys.length !== 3) {
     issues.push(
-      `optionalInstitutionScope must contain exactly 2 reviewed exceptions (found ${optionalKeys.length}: ${optionalKeys.join(', ')})`,
+      `optionalInstitutionScope must contain exactly 3 reviewed exceptions (found ${optionalKeys.length}: ${optionalKeys.join(', ')})`,
     );
   }
 
@@ -533,7 +535,7 @@ export function evaluateSchemaAudit(
     [...drizzleSet].every((t) => pgSet.has(t) && reviewedUnion.has(t));
 
   const lines: string[] = [
-    '# Day 7 — Reproducible 62-table PostgreSQL schema audit',
+    '# Day 7 — Reproducible 63-table PostgreSQL schema audit',
     '',
     `- Audited at: ${auditedAt}`,
     '- Source inventory: all Drizzle pgTable declarations under apps/api/src/db/schema.',
@@ -565,14 +567,14 @@ export function evaluateSchemaAudit(
     }
   } else {
     lines.push(
-      '- PASS: reviewed ownership inventories (45 tenant-owned, 15 global/shared, 2 optional-scope) are disjoint and match Drizzle and PostgreSQL.',
+      '- PASS: reviewed ownership inventories (45 tenant-owned, 15 global/shared, 3 optional-scope) are disjoint and match Drizzle and PostgreSQL.',
     );
     lines.push(
       '- PASS: every tenant-owned table has NOT NULL institution_id and a direct institution FK.',
     );
     lines.push('- PASS: every global/shared table has no institution_id column.');
     lines.push(
-      '- PASS: the two nullable institution_id platform tables are explicitly classified as optional-scope exceptions, not tenant-owned row tables.',
+      '- PASS: the three nullable institution_id shared tables are explicitly classified as optional-scope exceptions, not tenant-owned row tables.',
     );
     lines.push(
       '- PASS: every FK between tenant-owned tables includes institution_id at the same ordinal position on both sides.',

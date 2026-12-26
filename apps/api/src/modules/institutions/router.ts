@@ -31,7 +31,7 @@ const createInstitutionSchema = z
     timezone: z.string().trim().min(2).max(64).default('Asia/Kolkata'),
     locale: z.string().trim().min(2).max(20).default('en-IN'),
     currency: z.string().trim().length(3).default('INR'),
-    ownerEmails: z.tuple([z.string().trim().email().max(254), z.string().trim().email().max(254)]),
+    ownerEmails: z.array(z.string().trim().email().max(254)).min(1).max(2),
     challengeId: z.string().uuid(),
     confirmed: z.literal(true),
   })
@@ -115,7 +115,7 @@ export function createInstitutionsRouter(
         sendSuccess(response, {
           ...status,
           recoveryInstructions:
-            'This institution is in restricted mode because fewer than two active School Owners remain. Contact the Platform Owner to issue a replacement School Owner invitation.',
+            'This institution is in restricted mode because no active School Owner remains. Contact the Platform Owner to issue a replacement School Owner invitation.',
         });
       } catch (error) {
         next(error);
@@ -218,14 +218,13 @@ export function createPlatformInstitutionsRouter(
           return;
         }
 
-        const email1 = parsed.data.ownerEmails[0].toLowerCase();
-        const email2 = parsed.data.ownerEmails[1].toLowerCase();
-        if (email1 === email2) {
+        const ownerEmails = parsed.data.ownerEmails.map((email) => email.toLowerCase());
+        if (new Set(ownerEmails).size !== ownerEmails.length) {
           sendError(
             response,
             400,
             'IDENTICAL_OWNER_EMAILS',
-            'Both initial School Owner invitations must use distinct email addresses.',
+            'Initial School Owner invitations must use distinct email addresses.',
           );
           return;
         }
@@ -262,7 +261,7 @@ export function createPlatformInstitutionsRouter(
           timezone: parsed.data.timezone,
           locale: parsed.data.locale,
           currency: parsed.data.currency,
-          invitations: [buildInvite(email1), buildInvite(email2)],
+          invitations: ownerEmails.map(buildInvite),
           now: new Date(),
         });
 
@@ -276,7 +275,7 @@ export function createPlatformInstitutionsRouter(
           {
             institutionId: result.institutionId,
             status: 'onboarding_pending',
-            invitationCount: 2,
+            invitationCount: result.invitationIds.length,
           },
           201,
         );

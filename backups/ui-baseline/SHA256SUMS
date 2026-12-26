@@ -24,10 +24,11 @@ db35d097c4e1ac69f6ff35817d1de1a2d9f90cc60361045f9f6e6a17e348809c  apps/web/src/a
 0597f057aecad2ec9a9fc28944d483dda2bc195802cfb93ded0e9a517f191a66  apps/web/src/app/layout.tsx
 cf88acbb97b91c0ffb5e423575b8687cc1cdefbf1789d4c1c97a342c093266e4  apps/web/src/app/lib/api-client.ts
 612a3ddf5b2cb034388a9ee9d76eb72bde8420eedd84794b6a2bea5468c3dbe5  apps/web/src/app/login/page.tsx
-dfd4b1728fd58563facb8e6bb17bb06550e92ffda0269461d7883dc8c7ae7ab3  apps/web/src/app/page.tsx
+832be79a7f5f65665ffc18fee6766a52ab5bc3046acb46cfcd87d48872e1400b  apps/web/src/app/page.tsx
 67800a2abbbfe9e4f523b9a9d9fb6df1d8a53c98e3a9a297f3a2f594520692f1  apps/web/src/app/platform-dark-theme.css
 4a01682cd9406a58821481551c42df11f871ae99fa5559c39ffdb92007a3c1ea  apps/web/src/app/platform-light-theme.css
-38c4277699fd85f74802fa8b7489900b17885aa6a1522b09a44d5ec29229f0d8  apps/web/src/app/platform/page.tsx
+1707ab800d8dc679bebb0b1da46bf3322d525e1f5c3c09e1e8da333961c0c782  apps/web/src/app/platform/page.tsx
 c659a5d235673fb349bf7f0bfe6f18713348908446c705673dee0c66e1a641ef  apps/web/src/app/platform/setup/page.tsx
+723ea3f91795663fe61d474d9ec1af8192570ae7981a576aad561f04242df58e  apps/web/src/app/register-school/page.tsx
 d00b104c348624e0b6b518a093cc240e3a32c387902e1edfb332d75f40d7689b  apps/web/src/app/reset-password/page.tsx
 3b94411ea8adc04c63effb21c2e1207e56ceec96cf47b1254877edf145d6ac50  apps/web/src/app/reset-password/reset-password-form.tsx
