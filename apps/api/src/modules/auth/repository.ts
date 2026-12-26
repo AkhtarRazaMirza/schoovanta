@@ -635,6 +635,29 @@ export const authRepository: AuthRepository = {
           .for('update')
           .limit(1);
 
+        const ownerSeats =
+          invitation.intendedRole === 'school_owner'
+            ? await transaction
+                .select({
+                  id: institutionOwnerSeats.id,
+                  seatNumber: institutionOwnerSeats.seatNumber,
+                  userId: institutionOwnerSeats.userId,
+                  invitationId: institutionOwnerSeats.invitationId,
+                  status: institutionOwnerSeats.status,
+                })
+                .from(institutionOwnerSeats)
+                .where(eq(institutionOwnerSeats.institutionId, invitation.institutionId))
+                .orderBy(asc(institutionOwnerSeats.seatNumber))
+                .for('update')
+            : [];
+        const targetOwnerSeat = ownerSeats.find((seat) => seat.invitationId === invitation.id);
+        if (
+          invitation.intendedRole === 'school_owner' &&
+          (!targetOwnerSeat || targetOwnerSeat.status !== 'pending' || targetOwnerSeat.userId)
+        ) {
+          return { status: 'owner_seat_conflict' as const };
+        }
+
         const [existingUser] = await transaction
           .select({
             id: users.id,
@@ -677,20 +700,7 @@ export const authRepository: AuthRepository = {
         }
 
         if (invitation.intendedRole === 'school_owner') {
-          const seats = await transaction
-            .select({
-              id: institutionOwnerSeats.id,
-              seatNumber: institutionOwnerSeats.seatNumber,
-              userId: institutionOwnerSeats.userId,
-              invitationId: institutionOwnerSeats.invitationId,
-              status: institutionOwnerSeats.status,
-            })
-            .from(institutionOwnerSeats)
-            .where(eq(institutionOwnerSeats.institutionId, invitation.institutionId))
-            .orderBy(asc(institutionOwnerSeats.seatNumber))
-            .for('update');
-
-          if (seats.some((s) => s.userId === userId && s.status === 'active')) {
+          if (ownerSeats.some((seat) => seat.userId === userId && seat.status === 'active')) {
             return { status: 'owner_seat_conflict' as const };
           }
 
@@ -746,21 +756,18 @@ export const authRepository: AuthRepository = {
             });
           }
 
-          const targetSeat = seats.find((s) => s.invitationId === invitation.id);
-          if (targetSeat) {
-            await transaction
-              .update(institutionOwnerSeats)
-              .set({
-                userId,
-                membershipId,
-                status: 'active',
-                updatedAt: acceptedAt,
-              })
-              .where(eq(institutionOwnerSeats.id, targetSeat.id));
-          }
+          await transaction
+            .update(institutionOwnerSeats)
+            .set({
+              userId,
+              membershipId,
+              status: 'active',
+              updatedAt: acceptedAt,
+            })
+            .where(eq(institutionOwnerSeats.id, targetOwnerSeat!.id));
 
-          const updatedSeats = seats.map((s) =>
-            targetSeat && s.id === targetSeat.id ? { ...s, userId, status: 'active' as const } : s,
+          const updatedSeats = ownerSeats.map((s) =>
+            s.id === targetOwnerSeat!.id ? { ...s, userId, status: 'active' as const } : s,
           );
           const activeSeats = updatedSeats.filter((s) => s.status === 'active' && s.userId);
           const distinctOwners = new Set(activeSeats.map((s) => s.userId));
