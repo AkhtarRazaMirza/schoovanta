@@ -16,8 +16,8 @@
     "db:bootstrap-school": "tsx src/db/seeds/bootstrap-school.ts",
     "db:seed:demo": "tsx src/db/seeds/demo-school.ts",
     "db:bootstrap-platform-owner": "tsx src/db/seeds/bootstrap-platform-owner.ts",
-    "test:unit": "vitest run --exclude test/database.test.ts --exclude test/database.people.test.ts --exclude test/day12-student-registration.test.ts --exclude test/day13-student-directory.test.ts --exclude test/day14-enrolment-lifecycle.test.ts --exclude test/day15-student-module-integration.test.ts",
-    "test:db": "vitest run test/database.test.ts test/day12-student-registration.test.ts test/day13-student-directory.test.ts test/day14-enrolment-lifecycle.test.ts test/day15-student-module-integration.test.ts",
+    "test:unit": "vitest run --exclude test/database.test.ts --exclude test/database.people.test.ts --exclude test/day12-student-registration.test.ts --exclude test/day13-student-directory.test.ts --exclude test/day14-enrolment-lifecycle.test.ts --exclude test/day15-student-module-integration.test.ts --exclude test/day16-fees-v1.test.ts --exclude test/imports-pg.test.ts --exclude test/attendance-pg.test.ts --exclude test/v1-full-journey-pg.test.ts",
+    "test:db": "vitest run test/database.test.ts test/day12-student-registration.test.ts test/day13-student-directory.test.ts test/day14-enrolment-lifecycle.test.ts test/day15-student-module-integration.test.ts test/day16-fees-v1.test.ts test/imports-pg.test.ts test/attendance-pg.test.ts test/v1-full-journey-pg.test.ts",
     "test:db:people": "vitest run test/database.people.test.ts"
   },
   "dependencies": {

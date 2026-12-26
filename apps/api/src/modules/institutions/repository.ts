@@ -87,7 +87,7 @@ export const institutionsRepository: InstitutionsRepository = {
         const expiresAt = new Date(input.now.getTime() + INVITATION_TTL_MS);
         const invitationIds: string[] = [];
 
-        for (let idx = 0; idx < 2; idx += 1) {
+        for (let idx = 0; idx < input.invitations.length; idx += 1) {
           const inv = input.invitations[idx]!;
           const normalizedEmail = inv.email.trim().toLowerCase();
           const [createdInv] = await tx
@@ -135,13 +135,13 @@ export const institutionsRepository: InstitutionsRepository = {
           action: 'platform.institution.created',
           targetType: 'institution',
           targetId: institution.id,
-          metadata: { status: 'onboarding_pending', ownerSeatsCreated: 2 },
+          metadata: { status: 'onboarding_pending', ownerSeatsCreated: input.invitations.length },
         });
 
         return {
           ok: true as const,
           institutionId: institution.id,
-          invitationIds: [invitationIds[0]!, invitationIds[1]!] as [string, string],
+          invitationIds,
         };
       }),
     );
@@ -471,11 +471,16 @@ export const institutionsRepository: InstitutionsRepository = {
             .where(eq(institutionOwnerSeats.id, heldSeat.id));
 
           if (institution.status === 'active') {
-            nextInstitutionStatus = 'restricted';
-            await tx
-              .update(institutions)
-              .set({ status: 'restricted', updatedAt: input.now })
-              .where(eq(institutions.id, input.institutionId));
+            const remainingActiveSeats = seats.filter(
+              (seat) => seat.id !== heldSeat.id && seat.status === 'active',
+            );
+            if (remainingActiveSeats.length === 0) {
+              nextInstitutionStatus = 'restricted';
+              await tx
+                .update(institutions)
+                .set({ status: 'restricted', updatedAt: input.now })
+                .where(eq(institutions.id, input.institutionId));
+            }
           }
         }
 

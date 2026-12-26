@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, exists, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import {
   academicSessions,
@@ -21,20 +21,15 @@ const defaultTransitions = [
   ['present', 'absent'],
   ['present', 'leave'],
   ['present', 'excused'],
-  ['present', 'half_day'],
   ['absent', 'present'],
   ['absent', 'leave'],
   ['absent', 'excused'],
   ['leave', 'present'],
   ['leave', 'absent'],
   ['leave', 'excused'],
-  ['leave', 'half_day'],
   ['excused', 'present'],
   ['excused', 'absent'],
   ['excused', 'leave'],
-  ['half_day', 'present'],
-  ['half_day', 'absent'],
-  ['half_day', 'leave'],
 ];
 
 async function assertTeacherAssignment(
@@ -649,8 +644,6 @@ export const attendanceRepository: AttendanceRepository = {
         throw Object.assign(new Error('Session not found'), {
           code: 'ATTENDANCE_SESSION_NOT_FOUND',
         });
-      if (!['draft', 'reopened'].includes(session.status))
-        throw Object.assign(new Error('Session locked'), { code: 'ATTENDANCE_SESSION_LOCKED' });
       if (input.assignedClassOnly) {
         const allowed = await assertTeacherAssignment(
           transaction as unknown as typeof db,
@@ -665,6 +658,16 @@ export const attendanceRepository: AttendanceRepository = {
             code: 'ATTENDANCE_SCOPE_DENIED',
           });
       }
+      if (session.status === 'submitted') {
+        return {
+          id: session.id,
+          status: session.status,
+          submittedAt: session.submittedAt,
+          idempotentReplay: true,
+        };
+      }
+      if (!['draft', 'reopened'].includes(session.status))
+        throw Object.assign(new Error('Session locked'), { code: 'ATTENDANCE_SESSION_LOCKED' });
       const placements = await transaction
         .select({ id: studentPlacements.id })
         .from(studentPlacements)
@@ -705,10 +708,7 @@ export const attendanceRepository: AttendanceRepository = {
               ),
             )
         : [];
-      if (records.length !== placements.length)
-        throw Object.assign(new Error('Incomplete roster'), {
-          code: 'ATTENDANCE_ROSTER_INCOMPLETE',
-        });
+      const unmarkedCount = Math.max(0, placements.length - records.length);
       const [updated] = await transaction
         .update(attendanceSessions)
         .set({ status: 'submitted', submittedAt: new Date(), submittedByUserId: input.actorUserId })
@@ -724,9 +724,23 @@ export const attendanceRepository: AttendanceRepository = {
         action: 'attendance.session.submit',
         resourceType: 'attendance_session',
         resourceId: session.id,
-        metadata: { rosterCount: placements.length },
+        metadata: { rosterCount: placements.length, unmarkedCount },
       });
-      return updated;
+      if (unmarkedCount > 0) {
+        await transaction.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'attendance.session.unmarked_alert',
+          resourceType: 'attendance_session',
+          resourceId: session.id,
+          metadata: {
+            unmarkedCount,
+            notifyRoles: ['principal', 'teacher'],
+            attendanceDate: session.attendanceDate,
+          },
+        });
+      }
+      return { ...updated, unmarkedCount, idempotentReplay: false };
     });
   },
 
@@ -943,7 +957,50 @@ export const attendanceRepository: AttendanceRepository = {
     });
   },
 
-  async getMonthlyReport({ institutionId, academicSessionId, monthPrefix }) {
+  async getMonthlyReport({
+    institutionId,
+    userId,
+    academicSessionId,
+    monthPrefix,
+    assignedClassOnly,
+  }) {
+    const teacherAssignmentExists = exists(
+      db
+        .select({ id: teacherAssignments.id })
+        .from(teacherAssignments)
+        .innerJoin(
+          staff,
+          and(
+            eq(staff.institutionId, teacherAssignments.institutionId),
+            eq(staff.id, teacherAssignments.staffId),
+          ),
+        )
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, institutionId),
+            eq(teacherAssignments.classOfferingId, attendanceSessions.classOfferingId),
+            eq(teacherAssignments.sectionsEnabled, attendanceSessions.sectionsEnabled),
+            eq(staff.userId, userId),
+            eq(staff.employmentStatus, 'active'),
+            lte(teacherAssignments.startsOn, attendanceSessions.attendanceDate),
+            or(
+              isNull(teacherAssignments.endsOn),
+              gte(teacherAssignments.endsOn, attendanceSessions.attendanceDate),
+            ),
+            or(
+              and(
+                eq(attendanceSessions.sectionsEnabled, true),
+                eq(teacherAssignments.sectionOfferingId, attendanceSessions.sectionOfferingId),
+              ),
+              and(
+                eq(attendanceSessions.sectionsEnabled, false),
+                isNull(teacherAssignments.sectionOfferingId),
+              ),
+            ),
+          ),
+        ),
+    );
+
     const rows = await db
       .select({
         status: attendanceRecords.status,
@@ -961,7 +1018,9 @@ export const attendanceRepository: AttendanceRepository = {
         and(
           eq(attendanceRecords.institutionId, institutionId),
           eq(attendanceRecords.academicSessionId, academicSessionId),
+          ne(attendanceSessions.status, 'cancelled'),
           sql`${attendanceSessions.attendanceDate}::text LIKE ${`${monthPrefix}%`}`,
+          assignedClassOnly ? teacherAssignmentExists : undefined,
         ),
       )
       .groupBy(attendanceRecords.status);

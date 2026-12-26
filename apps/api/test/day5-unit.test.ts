@@ -96,25 +96,12 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
     delete process.env.TOTP_ENCRYPTION_KEYS_JSON;
   });
 
-  it('denies non-owner accounts on Platform Owner routes and rejects delivery_unknown manual retry', async () => {
+  it('allows Platform Owner MFA enrolment and keeps fresh-MFA operations protected', async () => {
     const authRepo = createAuthRepoMock();
     const platformRepo: PlatformRepository = {
-      hasPlatformRole: vi.fn(async () => false),
-      findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
-        status === 'active'
-          ? {
-              id: 'f1',
-              userId: 'user-1',
-              status: 'active' as const,
-              keyVersion: 'v1',
-              encryptedSecret: 'encrypted',
-              iv: 'iv',
-              authTag: 'tag',
-              lastVerifiedStep: 1,
-            }
-          : undefined,
-      ),
+      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
+      findUserEmail: vi.fn(async () => 'owner@platform.test'),
+      findTotpFactorByStatus: vi.fn(async () => undefined),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'factor-1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => ({
@@ -129,25 +116,59 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
       reconcileOutboxDeliveryUnknown: vi.fn(async () => true),
     };
 
+    process.env.TOTP_ENCRYPTION_KEYS_JSON = JSON.stringify({
+      activeVersion: 'v1',
+      keys: { v1: 'secret-key-material-v1-32-chars-minimum' },
+    });
     const app = express();
     app.use(express.json());
     app.use('/platform', createPlatformRouter(platformRepo, authRepo));
     const token = signAccessToken('user-1', 'sess-1');
 
-    const deniedEnroll = await addCsrf(request(app).post('/platform/mfa/totp/enroll'), token).send(
-      {},
-    );
-    expect(deniedEnroll.status).toBe(403);
-    expect(deniedEnroll.body.error.code).toBe('PLATFORM_OWNER_REQUIRED');
+    const statusBeforeEnrollment = await request(app)
+      .get('/platform/mfa/totp/status')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(statusBeforeEnrollment.status).toBe(200);
+    expect(statusBeforeEnrollment.body.data).toEqual({ enrolled: false, enrollmentPending: false });
 
-    // Now simulate Platform Owner attempting manual retry on a delivery_unknown notification
-    (platformRepo.hasPlatformRole as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+    const enroll = await addCsrf(request(app).post('/platform/mfa/totp/enroll'), token).send({});
+    expect(enroll.status).toBe(200);
+    expect(enroll.body.data.factorId).toBe('factor-1');
+
+    const challengeBeforeEnrollment = await addCsrf(
+      request(app).post('/platform/mfa/challenges'),
+      token,
+    ).send({ action: 'platform.test', code: '123456' });
+    expect(challengeBeforeEnrollment.status).toBe(403);
+    expect(challengeBeforeEnrollment.body.error.code).toBe('TOTP_NOT_ENROLLED');
+
+    // Now simulate Platform Owner attempting manual retry on a delivery_unknown notification.
+    (platformRepo.hasPlatformRole as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_uid, role) => role === 'platform_owner',
+    );
+    (platformRepo.findTotpFactorByStatus as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'factor-1',
+      userId: 'user-1',
+      status: 'active',
+      keyVersion: 'v1',
+      encryptedSecret: 'ciphertext',
+      iv: 'iv',
+      authTag: 'tag',
+      lastVerifiedStep: 1,
+    });
+    const statusAfterEnrollment = await request(app)
+      .get('/platform/mfa/totp/status')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(statusAfterEnrollment.status).toBe(200);
+    expect(statusAfterEnrollment.body.data).toEqual({ enrolled: true, enrollmentPending: true });
+
     const retryUnknown = await addCsrf(
       request(app).post('/platform/notifications/22222222-2222-4222-8222-222222222222/retry'),
       token,
     ).send({ challengeId: '11111111-1111-4111-8111-111111111111' });
     expect(retryUnknown.status).toBe(409);
     expect(retryUnknown.body.error.code).toBe('OUTBOX_DELIVERY_UNKNOWN_REQUIRES_RECONCILIATION');
+    delete process.env.TOTP_ENCRYPTION_KEYS_JSON;
   });
 
   it('rejects identical owner emails and missing fresh MFA on POST /platform/institutions', async () => {
@@ -174,15 +195,16 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
     };
     const platformRepo: PlatformRepository = {
       hasPlatformRole: vi.fn(async () => true),
+      hasPlatformPermission: vi.fn(async () => true),
       findUserEmail: vi.fn(async () => 'owner@platform.test'),
-      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
+      findTotpFactorByStatus: vi.fn(async (_userId, status) =>
         status === 'active'
           ? {
               id: 'f1',
               userId: 'user-1',
               status: 'active' as const,
               keyVersion: 'v1',
-              encryptedSecret: 'encrypted',
+              encryptedSecret: 'ciphertext',
               iv: 'iv',
               authTag: 'tag',
               lastVerifiedStep: 1,
@@ -229,6 +251,21 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
     });
     expect(identicalEmails.status).toBe(400);
     expect(identicalEmails.body.error.code).toBe('IDENTICAL_OWNER_EMAILS');
+
+    const singleOwner = await addCsrf(request(app).post('/platform/institutions'), token).send({
+      name: 'Single Owner School',
+      slug: 'single-owner-school',
+      ownerEmails: ['first@school.test'],
+      challengeId: '11111111-1111-4111-8111-111111111111',
+      confirmed: true,
+    });
+    expect(singleOwner.status).toBe(201);
+    expect(singleOwner.body.data.invitationCount).toBe(1);
+    expect(instRepo.createOnboardingInstitution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invitations: [expect.objectContaining({ email: 'first@school.test' })],
+      }),
+    );
   });
 });
 

@@ -52,7 +52,7 @@ type AttendanceSession = {
 type AttendanceRecord = {
   id: string;
   studentPlacementId: string;
-  status: 'present' | 'absent' | 'leave' | 'excused' | 'half_day';
+  status: 'present' | 'absent' | 'leave' | 'excused';
   isLate: boolean;
 };
 type RosterEntry = {
@@ -90,7 +90,6 @@ const statuses = [
   { value: 'absent', label: 'Absent' },
   { value: 'leave', label: 'Leave' },
   { value: 'excused', label: 'Excused' },
-  { value: 'half_day', label: 'Half day' },
 ];
 
 export default function AttendancePage() {
@@ -111,6 +110,12 @@ export default function AttendancePage() {
   >({});
   const [createForm, setCreateForm] = useState({ classOfferingId: '', sectionOfferingId: '' });
   const [reopenReason, setReopenReason] = useState('');
+  const [reportMonth, setReportMonth] = useState(today().slice(0, 7));
+  const [monthlySummary, setMonthlySummary] = useState<Array<{ status: string; count: number }>>(
+    [],
+  );
+  const [monthlyLoading, setMonthlyLoading] = useState(false);
+  const [monthlyError, setMonthlyError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -129,6 +134,9 @@ export default function AttendancePage() {
   const canReadDetail =
     permissions.includes('attendance.read') ||
     permissions.includes('attendance.read.assigned_class');
+  const canReadMonthlyReport =
+    permissions.includes('report.attendance.read') ||
+    permissions.includes('report.attendance.read.assigned_class');
   const selectedClass = useMemo(
     () => classes.find((item) => item.offeringId === createForm.classOfferingId),
     [classes, createForm.classOfferingId],
@@ -150,6 +158,28 @@ export default function AttendancePage() {
       setDetail(undefined);
     }
     return rows;
+  }
+
+  async function loadMonthlySummary(workspaceSlug: string, sessionId: string, month: string) {
+    if (!workspaceSlug || !sessionId || !month) return;
+    setMonthlyLoading(true);
+    setMonthlyError('');
+    try {
+      const result = await api<{
+        month: string;
+        summary: Array<{ status: string; count: number }>;
+      }>(
+        `attendance/reports/monthly?academicSessionId=${encodeURIComponent(sessionId)}&month=${encodeURIComponent(month)}`,
+        workspaceSlug,
+      );
+      setMonthlySummary(result.summary ?? []);
+    } catch (cause) {
+      setMonthlyError(
+        cause instanceof Error ? cause.message : 'Unable to load monthly attendance summary.',
+      );
+    } finally {
+      setMonthlyLoading(false);
+    }
   }
 
   async function loadDetail(workspaceSlug: string, sessionId: string) {
@@ -745,7 +775,7 @@ export default function AttendancePage() {
                           className="primary-action"
                           type="button"
                           onClick={() => void submitSession()}
-                          disabled={saving || detail.summary.unmarkedCount > 0}
+                          disabled={saving}
                         >
                           Submit register
                         </button>
@@ -819,7 +849,7 @@ export default function AttendancePage() {
                         <button
                           className="primary-action"
                           onClick={() => void submitSession()}
-                          disabled={saving || detail.summary.unmarkedCount > 0}
+                          disabled={saving}
                         >
                           Submit corrected register
                         </button>
@@ -884,6 +914,54 @@ export default function AttendancePage() {
             )}
           </section>
         </div>
+
+        {canReadMonthlyReport ? (
+          <section className="student-panel" style={{ marginTop: '1.5rem' }}>
+            <div className="student-panel-header">
+              <div>
+                <p className="eyebrow">MONTHLY SUMMARY</p>
+                <h2>Monthly attendance report</h2>
+              </div>
+              <div
+                style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}
+              >
+                <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                  <span>Month</span>
+                  <input
+                    type="month"
+                    value={reportMonth}
+                    onChange={(event) => setReportMonth(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={monthlyLoading || !academicSessionId}
+                  onClick={() => void loadMonthlySummary(slug, academicSessionId, reportMonth)}
+                >
+                  {monthlyLoading ? 'Loading…' : 'Load monthly summary'}
+                </button>
+              </div>
+            </div>
+            {monthlyError ? <div className="student-error">{monthlyError}</div> : null}
+            {monthlySummary.length > 0 ? (
+              <div className="reconciliation-summary-strip">
+                {monthlySummary.map((row) => (
+                  <div key={row.status}>
+                    <span>{row.status.toUpperCase()}</span>
+                    <strong>{row.count}</strong>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="fee-muted">
+                {monthlyLoading
+                  ? 'Loading monthly attendance totals…'
+                  : 'Select a month and click Load monthly summary to view non-cancelled attendance totals.'}
+              </p>
+            )}
+          </section>
+        ) : null}
       </section>
     </main>
   );

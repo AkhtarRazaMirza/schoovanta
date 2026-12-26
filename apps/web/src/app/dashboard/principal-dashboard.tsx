@@ -49,7 +49,20 @@ type OverviewData = {
   staffCount: number | null;
   classCount: number | null;
   attendance: AttendanceSession[] | null;
+  feeSummary: {
+    totalChargedPaise: number;
+    totalCollectedPaise: number;
+    outstandingPaise: number;
+  } | null;
 };
+
+function formatInrCompact(paise: number) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(paise / 100);
+}
 
 function localDate(timeZone: string) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -96,6 +109,7 @@ export function PrincipalDashboard({
     staffCount: null,
     classCount: null,
     attendance: null,
+    feeSummary: null,
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -106,6 +120,8 @@ export function PrincipalDashboard({
   const canReadStaff = permissions.includes('staff.read');
   const canReadClasses = permissions.includes('class_section.read');
   const canReadAttendance = permissions.includes('attendance.read');
+  const canReadFees =
+    permissions.includes('fee_ledger.read') || permissions.includes('fee_ledger.read.limited');
 
   const loadOverview = useCallback(async () => {
     const slug = sessionStorage.getItem('schoovanta_institution_slug');
@@ -123,6 +139,7 @@ export function PrincipalDashboard({
       staffCount: null,
       classCount: null,
       attendance: null,
+      feeSummary: null,
     };
     const issues: string[] = [];
 
@@ -188,6 +205,19 @@ export function PrincipalDashboard({
       }
     }
 
+    if (activeSession && canReadFees) {
+      try {
+        const feeResult = await request<{
+          totalChargedPaise: number;
+          totalCollectedPaise: number;
+          outstandingPaise: number;
+        }>(`fees/summary?academicSessionId=${encodeURIComponent(activeSession.id)}`, slug);
+        next.feeSummary = feeResult.data ?? null;
+      } catch {
+        issues.push('fee summary');
+      }
+    }
+
     setOverview(next);
     setError(
       issues.length
@@ -198,6 +228,7 @@ export function PrincipalDashboard({
   }, [
     canReadAttendance,
     canReadClasses,
+    canReadFees,
     canReadStaff,
     canReadStudents,
     context.institution.timezone,
@@ -339,6 +370,29 @@ export function PrincipalDashboard({
               </a>
             </article>
           ) : null}
+          {canReadFees ? (
+            <article className={styles.metricCard}>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>₹</span>
+                <span>FEES (READ-ONLY)</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && overview.feeSummary === null
+                  ? '—'
+                  : overview.feeSummary
+                    ? formatInrCompact(overview.feeSummary.totalCollectedPaise)
+                    : '—'}
+              </strong>
+              <span className={styles.metricCaption}>
+                {overview.feeSummary
+                  ? `${formatInrCompact(overview.feeSummary.outstandingPaise)} outstanding`
+                  : 'School-wide fee collections'}
+              </span>
+              <a href="/dashboard/fees" className={styles.metricLink}>
+                View fee summary <span aria-hidden="true">↗</span>
+              </a>
+            </article>
+          ) : null}
         </div>
 
         <div className={styles.contentGrid}>
@@ -451,6 +505,16 @@ export function PrincipalDashboard({
                   <span>
                     <strong>Daily attendance</strong>
                     <small>Registers and correction oversight</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : null}
+              {canReadFees ? (
+                <a href="/dashboard/fees">
+                  <span className={styles.actionIcon}>₹</span>
+                  <span>
+                    <strong>Fee overview</strong>
+                    <small>Read-only totals and payment history</small>
                   </span>
                   <span aria-hidden="true">↗</span>
                 </a>

@@ -50,6 +50,30 @@ type Student = {
   className: string | null;
   sectionLabel: string | null;
 };
+type ImportBatchSummary = {
+  id: string;
+  status: string;
+  totalRows: number;
+  validRows: number;
+  errorRows: number;
+  duplicateRows: number;
+  likelyDuplicateRows?: number;
+};
+type ImportReconciliationRow = {
+  rowId: string;
+  rowNumber: number;
+  admissionNo: string;
+  fullName: string;
+  outcome: string | null;
+  errorMessage: string | null;
+};
+type ImportReconciliationReport = {
+  batchId: string;
+  status: string;
+  totalRows: number;
+  counts: { created: number; skipped: number; conflict: number; failed: number; pending: number };
+  rows: ImportReconciliationRow[];
+};
 type Workspace = {
   user: { id: string; fullName: string; email: string };
   institution: { name: string; slug: string; roles: string[]; permissions: string[] };
@@ -86,6 +110,14 @@ export default function StudentsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [csvContent, setCsvContent] = useState(
+    'admissionNo,fullName,admissionDate,classOfferingId,sectionOfferingId\n',
+  );
+  const [importBatch, setImportBatch] = useState<ImportBatchSummary | null>(null);
+  const [importReport, setImportReport] = useState<ImportReconciliationReport | null>(null);
+  const [importResolutions, setImportResolutions] = useState<Record<string, 'skip' | 'create'>>({});
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
@@ -459,15 +491,29 @@ export default function StudentsPage() {
             <h2>Admissions & enrollment</h2>
             <p>Manage student profiles, class placement and guardian details.</p>
           </div>
-          <button
-            className="primary-action"
-            onClick={() => {
-              setShowForm((value) => !value);
-              setError('');
-            }}
-          >
-            ＋ Add student
-          </button>
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+            {workspace.institution.permissions.includes('student.import') ? (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setShowImport((value) => !value);
+                  setError('');
+                }}
+              >
+                Import CSV
+              </button>
+            ) : null}
+            <button
+              className="primary-action"
+              onClick={() => {
+                setShowForm((value) => !value);
+                setError('');
+              }}
+            >
+              ＋ Add student
+            </button>
+          </div>
         </div>
 
         {error ? (
@@ -479,6 +525,225 @@ export default function StudentsPage() {
           <p className="workspace-success" role="status">
             {success}
           </p>
+        ) : null}
+
+        {showImport ? (
+          <section className="student-form-card" aria-label="Student CSV import">
+            <div className="form-card-heading">
+              <div>
+                <p className="eyebrow">BULK STAGING</p>
+                <h3>Import students from CSV</h3>
+              </div>
+              <button
+                type="button"
+                className="icon-close"
+                aria-label="Close import panel"
+                onClick={() => setShowImport(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="student-form-grid">
+              <label style={{ gridColumn: '1 / -1' }}>
+                CSV file or pasted CSV rows (max 1,000 rows)
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    if (file) setCsvContent(await file.text());
+                  }}
+                />
+              </label>
+              <label style={{ gridColumn: '1 / -1' }}>
+                CSV content
+                <textarea
+                  rows={5}
+                  value={csvContent}
+                  onChange={(event) => setCsvContent(event.target.value)}
+                  style={{ width: '100%', fontFamily: 'monospace', padding: '0.6rem' }}
+                />
+              </label>
+            </div>
+            <div
+              style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem', flexWrap: 'wrap' }}
+            >
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={importing || !sessionId || !csvContent.trim()}
+                onClick={async () => {
+                  const slug = sessionStorage.getItem('schoovanta_institution_slug');
+                  if (!slug) return;
+                  setImporting(true);
+                  setError('');
+                  setSuccess('');
+                  try {
+                    const res = await apiFetch(`${API_URL}/api/v1/imports/batches`, {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        'x-institution-slug': slug,
+                      },
+                      body: JSON.stringify({ academicSessionId: sessionId, csvContent }),
+                    });
+                    const staged = (await res.json()) as ApiResult<ImportBatchSummary>;
+                    if (!res.ok || !staged.data) {
+                      throw new Error(staged.error?.message ?? 'Unable to stage CSV import.');
+                    }
+                    setImportBatch(staged.data);
+                    const repRes = await apiFetch(
+                      `${API_URL}/api/v1/imports/batches/${staged.data.id}/reconciliation`,
+                      { credentials: 'include', headers: { 'x-institution-slug': slug } },
+                    );
+                    const repJson = (await repRes.json()) as ApiResult<ImportReconciliationReport>;
+                    if (repRes.ok && repJson.data) setImportReport(repJson.data);
+                    setSuccess(
+                      `Import batch staged (${staged.data.validRows} valid, ${staged.data.errorRows} errors, ${staged.data.likelyDuplicateRows ?? 0} likely duplicates).`,
+                    );
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : 'Unable to stage CSV.');
+                  } finally {
+                    setImporting(false);
+                  }
+                }}
+              >
+                {importing ? 'Staging…' : 'Stage & validate CSV'}
+              </button>
+
+              {importBatch &&
+              (importBatch.status === 'validated' || importBatch.status === 'review_required') &&
+              workspace.institution.permissions.includes('student.import.approve') ? (
+                <button
+                  type="button"
+                  className="primary-action"
+                  disabled={importing}
+                  onClick={async () => {
+                    const slug = sessionStorage.getItem('schoovanta_institution_slug');
+                    if (!slug) return;
+                    setImporting(true);
+                    setError('');
+                    try {
+                      const resolutions = Object.entries(importResolutions).map(
+                        ([rowId, decision]) => ({ rowId, decision }),
+                      );
+                      const appRes = await apiFetch(
+                        `${API_URL}/api/v1/imports/batches/${importBatch.id}/approve`,
+                        {
+                          method: 'POST',
+                          credentials: 'include',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            'x-institution-slug': slug,
+                          },
+                          body: JSON.stringify({ resolutions }),
+                        },
+                      );
+                      const appJson = (await appRes.json()) as ApiResult<{ approved: boolean }>;
+                      if (!appRes.ok) {
+                        throw new Error(appJson.error?.message ?? 'Unable to approve import.');
+                      }
+                      const comRes = await apiFetch(
+                        `${API_URL}/api/v1/imports/batches/${importBatch.id}/commit`,
+                        {
+                          method: 'POST',
+                          credentials: 'include',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            'x-institution-slug': slug,
+                          },
+                          body: JSON.stringify({}),
+                        },
+                      );
+                      const comJson = (await comRes.json()) as ApiResult<{
+                        committedRows: number;
+                      }>;
+                      if (!comRes.ok || !comJson.data) {
+                        throw new Error(comJson.error?.message ?? 'Unable to commit import.');
+                      }
+                      const repRes = await apiFetch(
+                        `${API_URL}/api/v1/imports/batches/${importBatch.id}/reconciliation`,
+                        { credentials: 'include', headers: { 'x-institution-slug': slug } },
+                      );
+                      const repJson =
+                        (await repRes.json()) as ApiResult<ImportReconciliationReport>;
+                      if (repRes.ok && repJson.data) {
+                        setImportReport(repJson.data);
+                        setImportBatch({ ...importBatch, status: repJson.data.status });
+                      }
+                      await loadStudents(slug, sessionId, search, 1, classFilter, statusFilter);
+                      setSuccess(`Committed ${comJson.data.committedRows} imported student(s).`);
+                    } catch (cause) {
+                      setError(cause instanceof Error ? cause.message : 'Unable to commit import.');
+                    } finally {
+                      setImporting(false);
+                    }
+                  }}
+                >
+                  Approve & commit batch
+                </button>
+              ) : null}
+
+              {importBatch ? (
+                <a
+                  className="secondary-button"
+                  href={`${API_URL}/api/v1/imports/batches/${importBatch.id}/reconciliation?format=csv`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Download reconciliation CSV
+                </a>
+              ) : null}
+            </div>
+
+            {importReport ? (
+              <div style={{ marginTop: '0.75rem' }}>
+                <p className="fee-muted">
+                  Batch status: <strong>{importReport.status}</strong> · Created:{' '}
+                  {importReport.counts.created} · Skipped: {importReport.counts.skipped} · Pending:{' '}
+                  {importReport.counts.pending}
+                </p>
+                {importReport.rows.map((row) => (
+                  <div
+                    key={row.rowId}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '0.35rem 0',
+                      borderBottom: '1px solid var(--border-subtle, #e2e8f0)',
+                    }}
+                  >
+                    <span>
+                      Row {row.rowNumber}: <strong>{row.admissionNo}</strong> — {row.fullName}{' '}
+                      {row.errorMessage ? <small>({row.errorMessage})</small> : null}
+                    </span>
+                    <span>
+                      {row.errorMessage?.includes('Likely duplicate') &&
+                      importBatch?.status !== 'committed' ? (
+                        <select
+                          aria-label={`Resolution for row ${row.rowNumber}`}
+                          value={importResolutions[row.rowId] ?? ''}
+                          onChange={(event) => {
+                            const val = event.target.value as 'skip' | 'create' | '';
+                            if (!val) return;
+                            setImportResolutions({ ...importResolutions, [row.rowId]: val });
+                          }}
+                        >
+                          <option value="">Resolve duplicate…</option>
+                          <option value="skip">Skip row</option>
+                          <option value="create">Create anyway</option>
+                        </select>
+                      ) : (
+                        <small>{row.outcome ?? 'staged'}</small>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </section>
         ) : null}
 
         {showForm ? (

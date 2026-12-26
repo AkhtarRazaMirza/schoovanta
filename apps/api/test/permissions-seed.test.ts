@@ -24,7 +24,7 @@ describe('permission seed baseline', () => {
     }
   });
 
-  it('assigns the complete registered platform permission catalog only to the V1 Platform Owner role', () => {
+  it('exposes only the Platform Owner as an active platform role', () => {
     expect(Object.keys(PLATFORM_ROLE_PERMISSION_CODES)).toEqual(['platform_owner']);
     expect(PLATFORM_ROLE_PERMISSION_CODES.platform_owner).toEqual([...platformCatalog]);
   });
@@ -71,9 +71,75 @@ describe('permission seed baseline', () => {
 
   it('keeps accountant access financial and does not grant general staff or guardian access', () => {
     expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).toContain('student.read.financial');
-    expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).toContain('report.finance.read');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).toContain('fee_ledger.read');
     expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).not.toContain('student.read');
     expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).not.toContain('staff.read');
     expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).not.toContain('guardian.read');
+  });
+
+  it('grants student.import and student.import.approve only to authorized leadership/admin roles', () => {
+    expect(schoolCatalog.has('student.import')).toBe(true);
+    expect(schoolCatalog.has('student.import.approve')).toBe(true);
+    expect(SCHOOL_ROLE_PERMISSION_CODES.school_owner).toContain('student.import');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.school_owner).toContain('student.import.approve');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.principal).toContain('student.import');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.principal).toContain('student.import.approve');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.school_administrator).toContain('student.import');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.school_administrator).not.toContain(
+      'student.import.approve',
+    );
+    for (const role of ['accountant', 'teacher'] as const) {
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('student.import');
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('student.import.approve');
+    }
+  });
+
+  it('keeps Principal and School Administrator fee visibility read-only', () => {
+    for (const role of ['principal', 'school_administrator'] as const) {
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).toContain('fee_ledger.read.limited');
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('fee_charge.post');
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain('payment.record');
+    }
+    expect(SCHOOL_ROLE_PERMISSION_CODES.teacher).not.toContain('fee_ledger.read');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.teacher).not.toContain('fee_ledger.read.limited');
+  });
+
+  it('separates monthly attendance report access from limited session-summary access', () => {
+    for (const role of ['school_owner', 'principal', 'school_administrator'] as const) {
+      expect(SCHOOL_ROLE_PERMISSION_CODES[role]).toContain('report.attendance.read');
+    }
+    expect(SCHOOL_ROLE_PERMISSION_CODES.teacher).toContain('report.attendance.read.assigned_class');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).not.toContain('report.attendance.read');
+    expect(SCHOOL_ROLE_PERMISSION_CODES.accountant).not.toContain(
+      'report.attendance.read.assigned_class',
+    );
+  });
+
+  it('does not seed post-V1 finance or general-export privileges to school roles', () => {
+    const postV1Permissions = [
+      'fee_plan.approve',
+      'payment.reconcile',
+      'payment.reconcile.review',
+      'payment.reverse.request',
+      'refund.request',
+      'refund.approve',
+      'refund.mark_paid.approved',
+      'receipt.issue',
+      'receipt.void.request',
+      'report.finance.read',
+      'report.export',
+      'report.export.financial',
+      'student.export',
+      'data.export.school',
+      'data.export.financial',
+      'audit.read.financial',
+    ];
+    for (const role of Object.keys(SCHOOL_ROLE_PERMISSION_CODES) as Array<
+      keyof typeof SCHOOL_ROLE_PERMISSION_CODES
+    >) {
+      for (const permission of postV1Permissions) {
+        expect(SCHOOL_ROLE_PERMISSION_CODES[role]).not.toContain(permission);
+      }
+    }
   });
 });

@@ -1,6 +1,5 @@
 import { and, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
-import { env } from '../../config/env.js';
 import { emailDeliveryOutbox, securityNotificationOutbox } from '../../db/schema.js';
 import { decryptWithKeyRing } from './crypto.js';
 
@@ -38,9 +37,6 @@ export const resendOutboxSender: OutboxEmailSender = async ({
   const resendApiKey = process.env.RESEND_API_KEY;
   const emailFrom = process.env.EMAIL_FROM;
   if (!resendApiKey || !emailFrom) {
-    if (env.NODE_ENV === 'development') {
-      return { status: 'provider_accepted', messageId: `dev-${idempotencyKey}` };
-    }
     return { status: 'transient_error', errorCode: 'RESEND_NOT_CONFIGURED' };
   }
 

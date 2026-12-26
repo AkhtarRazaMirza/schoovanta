@@ -53,8 +53,10 @@ export function createRequireSession(
 ) {
   return async (request: Request, response: Response, next: NextFunction) => {
     try {
-      // A real session always wins over a stale preview-role cookie. Platform routes
-      // explicitly disable preview identities; an invalid real cookie fails closed.
+      // A real access cookie always takes precedence over the local demo-preview
+      // selector. Otherwise a stale preview-role cookie can replace a signed-in
+      // Platform Owner (or any real user) with a demo identity. If a real cookie
+      // is present but invalid, continue through normal validation and fail closed.
       const accessJwt = readCookie(request, ACCESS_COOKIE_NAME);
 
       if (

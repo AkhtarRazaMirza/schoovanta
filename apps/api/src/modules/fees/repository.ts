@@ -13,7 +13,43 @@ import {
   institutionPaymentMethods,
   students,
 } from '../../db/schema.js';
-import type { FeesRepository } from './types.js';
+import type { FeesRepository, RecordManualPaymentResult, StudentFeePaymentItem } from './types.js';
+
+function domainError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+function toSafeInt(value: unknown): number {
+  const parsed = typeof value === 'bigint' ? Number(value) : Number(value ?? 0);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error('Financial aggregate exceeded safe integer range.');
+  }
+  return parsed;
+}
+
+function buildPaymentFingerprint(input: {
+  feeRecordId: string;
+  amountPaise: number;
+  paymentMethodId: string;
+  paidOn: string;
+  externalReference?: string;
+  notes?: string;
+}): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        feeRecordId: input.feeRecordId,
+        amountPaise: input.amountPaise,
+        paymentMethodId: input.paymentMethodId,
+        paidOn: input.paidOn,
+        externalReference: input.externalReference ?? null,
+        notes: input.notes ?? null,
+      }),
+    )
+    .digest('hex');
+}
 
 async function resolveOpenFinancialPeriodId(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
@@ -48,6 +84,79 @@ async function resolveOpenFinancialPeriodId(
     .where(eq(financialPeriods.institutionId, institutionId))
     .limit(1);
   return reloaded.id;
+}
+
+async function loadExistingPaymentReplay(
+  txOrDb: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0],
+  institutionId: string,
+  idempotencyKey: string,
+  fingerprint: string,
+): Promise<RecordManualPaymentResult | undefined> {
+  const [existing] = await txOrDb
+    .select({
+      id: feePayments.id,
+      feeRecordId: feePayments.feeRecordId,
+      requestFingerprint: feePayments.requestFingerprint,
+    })
+    .from(feePayments)
+    .where(
+      and(
+        eq(feePayments.institutionId, institutionId),
+        eq(feePayments.idempotencyKey, idempotencyKey),
+      ),
+    )
+    .limit(1);
+
+  if (!existing) return undefined;
+  if (existing.requestFingerprint !== fingerprint) {
+    throw domainError(
+      'IDEMPOTENCY_CONFLICT',
+      'Idempotency key was already used with different payment details.',
+    );
+  }
+  if (!existing.feeRecordId) {
+    return {
+      paymentId: existing.id,
+      newStatus: 'paid',
+      paidAmountPaise: 0,
+      remainingBalancePaise: 0,
+      idempotentReplay: true,
+    };
+  }
+
+  const [record] = await txOrDb
+    .select({
+      amountPaise: feeRecords.amountPaise,
+      status: feeRecords.status,
+    })
+    .from(feeRecords)
+    .where(
+      and(eq(feeRecords.institutionId, institutionId), eq(feeRecords.id, existing.feeRecordId)),
+    )
+    .limit(1);
+
+  const [paidRow] = await txOrDb
+    .select({
+      paid: sql<string>`COALESCE(SUM(${feePayments.amountPaise}), 0)::bigint`,
+    })
+    .from(feePayments)
+    .where(
+      and(
+        eq(feePayments.institutionId, institutionId),
+        eq(feePayments.feeRecordId, existing.feeRecordId),
+        eq(feePayments.status, 'posted'),
+      ),
+    );
+
+  const paidAmountPaise = toSafeInt(paidRow?.paid);
+  const chargeAmount = record?.amountPaise ?? paidAmountPaise;
+  return {
+    paymentId: existing.id,
+    newStatus: record?.status ?? 'paid',
+    paidAmountPaise,
+    remainingBalancePaise: chargeAmount - paidAmountPaise,
+    idempotentReplay: true,
+  };
 }
 
 export const feesRepository: FeesRepository = {
@@ -133,9 +242,7 @@ export const feesRepository: FeesRepository = {
         )
         .limit(1);
       if (!student) {
-        const err = new Error('Student not found.');
-        (err as { code?: string }).code = 'STUDENT_NOT_FOUND';
-        throw err;
+        throw domainError('STUDENT_NOT_FOUND', 'Student not found.');
       }
 
       const [academicSession] = await tx
@@ -149,13 +256,11 @@ export const feesRepository: FeesRepository = {
         )
         .limit(1);
       if (!academicSession) {
-        const err = new Error('Academic session not found.');
-        (err as { code?: string }).code = 'ACADEMIC_SESSION_NOT_FOUND';
-        throw err;
+        throw domainError('ACADEMIC_SESSION_NOT_FOUND', 'Academic session not found.');
       }
 
       const [category] = await tx
-        .select({ id: feeCategories.id })
+        .select({ id: feeCategories.id, isActive: feeCategories.isActive })
         .from(feeCategories)
         .where(
           and(
@@ -165,9 +270,10 @@ export const feesRepository: FeesRepository = {
         )
         .limit(1);
       if (!category) {
-        const err = new Error('Fee category not found.');
-        (err as { code?: string }).code = 'FEE_CATEGORY_NOT_FOUND';
-        throw err;
+        throw domainError('FEE_CATEGORY_NOT_FOUND', 'Fee category not found.');
+      }
+      if (!category.isActive) {
+        throw domainError('FEE_CATEGORY_INACTIVE', 'Fee category is inactive.');
       }
 
       const periodId = await resolveOpenFinancialPeriodId(tx, input.institutionId);
@@ -213,15 +319,18 @@ export const feesRepository: FeesRepository = {
           feeCategoryId: input.feeCategoryId,
           title: input.title,
           amountPaise: input.amountPaise,
+          currency: 'INR',
           dueDate: input.dueDate ?? null,
           status: 'due',
         })
         .returning({
           id: feeRecords.id,
           studentId: feeRecords.studentId,
+          academicSessionId: feeRecords.academicSessionId,
           feeCategoryId: feeRecords.feeCategoryId,
           title: feeRecords.title,
           amountPaise: feeRecords.amountPaise,
+          currency: feeRecords.currency,
           dueDate: feeRecords.dueDate,
           status: feeRecords.status,
         });
@@ -236,128 +345,200 @@ export const feesRepository: FeesRepository = {
       return {
         ...created,
         paidAmountPaise: 0,
+        remainingBalancePaise: created.amountPaise,
+        payments: [],
       };
     });
   },
 
   async recordManualPayment(input) {
-    return db.transaction(async (tx) => {
-      const [record] = await tx
-        .select({
-          id: feeRecords.id,
-          amountPaise: feeRecords.amountPaise,
-        })
-        .from(feeRecords)
-        .where(
-          and(
-            eq(feeRecords.id, input.feeRecordId),
-            eq(feeRecords.institutionId, input.institutionId),
-            eq(feeRecords.studentId, input.studentId),
-          ),
-        )
-        .for('update')
-        .limit(1);
+    if (!Number.isInteger(input.amountPaise) || input.amountPaise <= 0) {
+      throw domainError('INVALID_PAYMENT_AMOUNT', 'Payment amount must be positive.');
+    }
+    const fingerprint = buildPaymentFingerprint(input);
 
-      if (!record) {
-        const err = new Error('Fee record not found.');
-        (err as { code?: string }).code = 'FEE_RECORD_NOT_FOUND';
-        throw err;
-      }
+    try {
+      return await db.transaction(async (tx) => {
+        const [record] = await tx
+          .select({
+            id: feeRecords.id,
+            studentId: feeRecords.studentId,
+            academicSessionId: feeRecords.academicSessionId,
+            amountPaise: feeRecords.amountPaise,
+          })
+          .from(feeRecords)
+          .where(
+            and(
+              eq(feeRecords.id, input.feeRecordId),
+              eq(feeRecords.institutionId, input.institutionId),
+            ),
+          )
+          .for('update')
+          .limit(1);
 
-      const [paidRow] = await tx
-        .select({
-          paid: sql<number>`COALESCE(SUM(${feePayments.amountPaise}), 0)::int`,
-        })
-        .from(feePayments)
-        .where(
-          and(
-            eq(feePayments.institutionId, input.institutionId),
-            eq(feePayments.feeRecordId, record.id),
-            eq(feePayments.status, 'posted'),
-          ),
+        // Re-check idempotency after acquiring the fee-record row lock so concurrent
+        // identical retries serialize cleanly and replay instead of hitting FEE_OVERPAYMENT.
+        const replay = await loadExistingPaymentReplay(
+          tx,
+          input.institutionId,
+          input.idempotencyKey,
+          fingerprint,
         );
-      const alreadyPaid = paidRow?.paid ?? 0;
+        if (replay) return replay;
 
-      const periodId = await resolveOpenFinancialPeriodId(tx, input.institutionId);
-      const paymentId = randomUUID();
-      const [event] = await tx
-        .insert(financialEvents)
-        .values({
-          institutionId: input.institutionId,
-          studentId: input.studentId,
-          academicSessionId: input.academicSessionId,
-          financialPeriodId: periodId,
-          eventType: 'payment_posted',
-          amountPaise: input.amountPaise,
-          effectiveDate: input.paidOn,
-          sourceResourceType: 'fee_payment',
-          sourceResourceId: paymentId,
-          actorUserId: input.actorUserId,
-          idempotencyKey: `pay-evt:${input.idempotencyKey}`,
-        })
-        .returning({ id: financialEvents.id });
+        if (!record) {
+          throw domainError('FEE_RECORD_NOT_FOUND', 'Fee record not found.');
+        }
+        if (input.studentId && input.studentId !== record.studentId) {
+          throw domainError('FEE_RECORD_NOT_FOUND', 'Fee record not found for student.');
+        }
+        if (input.academicSessionId && input.academicSessionId !== record.academicSessionId) {
+          throw domainError(
+            'FEE_SESSION_MISMATCH',
+            'Academic session does not match the selected fee record.',
+          );
+        }
 
-      await tx.insert(financialLedgerEntries).values({
-        institutionId: input.institutionId,
-        studentId: input.studentId,
-        academicSessionId: input.academicSessionId,
-        financialEventId: event.id,
-        effectiveDate: input.paidOn,
-        currency: 'INR',
-        amountPaise: input.amountPaise,
-        direction: 'credit',
-        actorUserId: input.actorUserId,
-      });
+        const [method] = await tx
+          .select({
+            id: institutionPaymentMethods.id,
+            isActive: institutionPaymentMethods.isActive,
+          })
+          .from(institutionPaymentMethods)
+          .where(
+            and(
+              eq(institutionPaymentMethods.id, input.paymentMethodId),
+              eq(institutionPaymentMethods.institutionId, input.institutionId),
+            ),
+          )
+          .limit(1);
+        if (!method) {
+          throw domainError('PAYMENT_METHOD_NOT_FOUND', 'Payment method not found.');
+        }
+        if (!method.isActive) {
+          throw domainError('PAYMENT_METHOD_INACTIVE', 'Payment method is inactive.');
+        }
 
-      const fingerprint = createHash('sha256')
-        .update(
-          JSON.stringify({
-            feeRecordId: record.id,
-            studentId: input.studentId,
+        const [paidRow] = await tx
+          .select({
+            paid: sql<string>`COALESCE(SUM(${feePayments.amountPaise}), 0)::bigint`,
+          })
+          .from(feePayments)
+          .where(
+            and(
+              eq(feePayments.institutionId, input.institutionId),
+              eq(feePayments.feeRecordId, record.id),
+              eq(feePayments.status, 'posted'),
+            ),
+          );
+        const alreadyPaid = toSafeInt(paidRow?.paid);
+        const remainingBefore = record.amountPaise - alreadyPaid;
+        if (input.amountPaise > remainingBefore) {
+          throw domainError('FEE_OVERPAYMENT', 'Payment amount exceeds the remaining fee balance.');
+        }
+
+        const periodId = await resolveOpenFinancialPeriodId(tx, input.institutionId);
+        const paymentId = randomUUID();
+        const [event] = await tx
+          .insert(financialEvents)
+          .values({
+            institutionId: input.institutionId,
+            studentId: record.studentId,
+            academicSessionId: record.academicSessionId,
+            financialPeriodId: periodId,
+            eventType: 'payment_posted',
             amountPaise: input.amountPaise,
-            paidOn: input.paidOn,
-            paymentMethodId: input.paymentMethodId,
-          }),
-        )
-        .digest('hex');
+            effectiveDate: input.paidOn,
+            sourceResourceType: 'fee_payment',
+            sourceResourceId: paymentId,
+            actorUserId: input.actorUserId,
+            idempotencyKey: `pay-evt:${input.idempotencyKey}`,
+          })
+          .returning({ id: financialEvents.id });
 
-      const [payment] = await tx
-        .insert(feePayments)
-        .values({
-          id: paymentId,
+        await tx.insert(financialLedgerEntries).values({
           institutionId: input.institutionId,
-          studentId: input.studentId,
-          feeRecordId: record.id,
-          academicSessionId: input.academicSessionId,
+          studentId: record.studentId,
+          academicSessionId: record.academicSessionId,
           financialEventId: event.id,
-          paymentMethodId: input.paymentMethodId,
+          effectiveDate: input.paidOn,
+          currency: 'INR',
           amountPaise: input.amountPaise,
-          paidOn: input.paidOn,
-          recordedByUserId: input.actorUserId,
-          idempotencyKey: input.idempotencyKey,
-          requestFingerprint: fingerprint,
-          externalReference: input.externalReference ?? null,
-          notes: input.notes ?? null,
-        })
-        .returning({ id: feePayments.id });
+          direction: 'credit',
+          actorUserId: input.actorUserId,
+        });
 
-      const nextPaid = alreadyPaid + input.amountPaise;
-      const nextStatus =
-        nextPaid >= record.amountPaise ? 'paid' : nextPaid > 0 ? 'partially_paid' : 'due';
+        const [payment] = await tx
+          .insert(feePayments)
+          .values({
+            id: paymentId,
+            institutionId: input.institutionId,
+            studentId: record.studentId,
+            feeRecordId: record.id,
+            academicSessionId: record.academicSessionId,
+            financialEventId: event.id,
+            paymentMethodId: input.paymentMethodId,
+            amountPaise: input.amountPaise,
+            currency: 'INR',
+            paidOn: input.paidOn,
+            recordedByUserId: input.actorUserId,
+            idempotencyKey: input.idempotencyKey,
+            requestFingerprint: fingerprint,
+            externalReference: input.externalReference ?? null,
+            notes: input.notes ?? null,
+          })
+          .returning({ id: feePayments.id });
 
-      await tx.update(feeRecords).set({ status: nextStatus }).where(eq(feeRecords.id, record.id));
+        const nextPaid = alreadyPaid + input.amountPaise;
+        const remainingBalancePaise = record.amountPaise - nextPaid;
+        const nextStatus =
+          nextPaid === record.amountPaise ? 'paid' : nextPaid > 0 ? 'partially_paid' : 'due';
 
-      await tx.insert(auditEvents).values({
-        institutionId: input.institutionId,
-        actorUserId: input.actorUserId,
-        action: 'fees.payment.recorded',
-        resourceType: 'fee_payment',
-        resourceId: payment.id,
-        metadata: { amountPaise: input.amountPaise, feeRecordId: record.id },
+        await tx.update(feeRecords).set({ status: nextStatus }).where(eq(feeRecords.id, record.id));
+
+        await tx.insert(auditEvents).values({
+          institutionId: input.institutionId,
+          actorUserId: input.actorUserId,
+          action: 'fees.payment.recorded',
+          resourceType: 'fee_payment',
+          resourceId: payment.id,
+          metadata: { amountPaise: input.amountPaise, feeRecordId: record.id },
+        });
+
+        return {
+          paymentId: payment.id,
+          newStatus: nextStatus,
+          paidAmountPaise: nextPaid,
+          remainingBalancePaise,
+          idempotentReplay: false,
+        };
       });
+    } catch (error) {
+      const pgCode =
+        (error as { code?: string }).code ?? (error as { cause?: { code?: string } }).cause?.code;
+      if (pgCode === '23505') {
+        const replay = await loadExistingPaymentReplay(
+          db,
+          input.institutionId,
+          input.idempotencyKey,
+          fingerprint,
+        );
+        if (replay) return replay;
+      }
+      throw error;
+    }
+  },
 
-      return { paymentId: payment.id, newStatus: nextStatus, paidAmountPaise: nextPaid };
-    });
+  async listSelectableStudents(institutionId) {
+    return db
+      .select({
+        id: students.id,
+        fullName: students.fullName,
+        admissionNumber: students.admissionNumber,
+      })
+      .from(students)
+      .where(and(eq(students.institutionId, institutionId), eq(students.status, 'active')))
+      .orderBy(asc(students.fullName), asc(students.id));
   },
 
   async getStudentFees(institutionId, studentId) {
@@ -365,22 +546,37 @@ export const feesRepository: FeesRepository = {
       .select({
         id: feeRecords.id,
         studentId: feeRecords.studentId,
+        academicSessionId: feeRecords.academicSessionId,
         feeCategoryId: feeRecords.feeCategoryId,
         title: feeRecords.title,
         amountPaise: feeRecords.amountPaise,
+        currency: feeRecords.currency,
         dueDate: feeRecords.dueDate,
         status: feeRecords.status,
       })
       .from(feeRecords)
       .where(and(eq(feeRecords.institutionId, institutionId), eq(feeRecords.studentId, studentId)))
-      .orderBy(asc(feeRecords.createdAt));
+      .orderBy(asc(feeRecords.createdAt), asc(feeRecords.id));
 
-    const paymentSums = await db
+    const paymentRows = await db
       .select({
+        id: feePayments.id,
         feeRecordId: feePayments.feeRecordId,
-        paid: sql<number>`COALESCE(SUM(${feePayments.amountPaise}), 0)::int`,
+        paymentMethodId: feePayments.paymentMethodId,
+        paymentMethodName: institutionPaymentMethods.name,
+        amountPaise: feePayments.amountPaise,
+        currency: feePayments.currency,
+        paidOn: feePayments.paidOn,
+        recordedAt: feePayments.recordedAt,
       })
       .from(feePayments)
+      .leftJoin(
+        institutionPaymentMethods,
+        and(
+          eq(institutionPaymentMethods.institutionId, feePayments.institutionId),
+          eq(institutionPaymentMethods.id, feePayments.paymentMethodId),
+        ),
+      )
       .where(
         and(
           eq(feePayments.institutionId, institutionId),
@@ -388,13 +584,36 @@ export const feesRepository: FeesRepository = {
           eq(feePayments.status, 'posted'),
         ),
       )
-      .groupBy(feePayments.feeRecordId);
-    const paidByRecord = new Map(paymentSums.map((p) => [p.feeRecordId, p.paid]));
+      .orderBy(asc(feePayments.paidOn), asc(feePayments.recordedAt), asc(feePayments.id));
 
-    return rows.map((r) => ({
-      ...r,
-      paidAmountPaise: paidByRecord.get(r.id) ?? 0,
-    }));
+    const paymentsByRecord = new Map<string, StudentFeePaymentItem[]>();
+    const paidByRecord = new Map<string, number>();
+    for (const p of paymentRows) {
+      if (!p.feeRecordId) continue;
+      const list = paymentsByRecord.get(p.feeRecordId) ?? [];
+      list.push({
+        id: p.id,
+        feeRecordId: p.feeRecordId,
+        paymentMethodId: p.paymentMethodId,
+        paymentMethodName: p.paymentMethodName ?? null,
+        amountPaise: p.amountPaise,
+        currency: p.currency,
+        paidOn: p.paidOn,
+        recordedAt: p.recordedAt,
+      });
+      paymentsByRecord.set(p.feeRecordId, list);
+      paidByRecord.set(p.feeRecordId, (paidByRecord.get(p.feeRecordId) ?? 0) + p.amountPaise);
+    }
+
+    return rows.map((r) => {
+      const paidAmountPaise = paidByRecord.get(r.id) ?? 0;
+      return {
+        ...r,
+        paidAmountPaise,
+        remainingBalancePaise: r.amountPaise - paidAmountPaise,
+        payments: paymentsByRecord.get(r.id) ?? [],
+      };
+    });
   },
 
   async getCollectionSummary(institutionId, academicSessionId) {
@@ -407,30 +626,37 @@ export const feesRepository: FeesRepository = {
     const payCond = academicSessionId
       ? and(
           eq(feePayments.institutionId, institutionId),
-          eq(feePayments.academicSessionId, academicSessionId),
           eq(feePayments.status, 'posted'),
+          eq(feeRecords.academicSessionId, academicSessionId),
         )
       : and(eq(feePayments.institutionId, institutionId), eq(feePayments.status, 'posted'));
 
     const [chargeRow] = await db
       .select({
-        totalChargedPaise: sql<number>`COALESCE(SUM(${feeRecords.amountPaise}), 0)::int`,
+        totalChargedPaise: sql<string>`COALESCE(SUM(${feeRecords.amountPaise}), 0)::bigint`,
       })
       .from(feeRecords)
       .where(chargeCond);
     const [payRow] = await db
       .select({
-        totalCollectedPaise: sql<number>`COALESCE(SUM(${feePayments.amountPaise}), 0)::int`,
+        totalCollectedPaise: sql<string>`COALESCE(SUM(${feePayments.amountPaise}), 0)::bigint`,
       })
       .from(feePayments)
+      .innerJoin(
+        feeRecords,
+        and(
+          eq(feeRecords.institutionId, feePayments.institutionId),
+          eq(feeRecords.id, feePayments.feeRecordId),
+        ),
+      )
       .where(payCond);
 
-    const charged = chargeRow?.totalChargedPaise ?? 0;
-    const collected = payRow?.totalCollectedPaise ?? 0;
+    const charged = toSafeInt(chargeRow?.totalChargedPaise);
+    const collected = toSafeInt(payRow?.totalCollectedPaise);
     return {
       totalChargedPaise: charged,
       totalCollectedPaise: collected,
-      outstandingPaise: Math.max(0, charged - collected),
+      outstandingPaise: charged - collected,
     };
   },
 };

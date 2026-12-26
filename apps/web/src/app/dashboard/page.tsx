@@ -322,7 +322,13 @@ export default function DashboardPage() {
             </a>
           ) : null}
           {context.institution.permissions.some((permission) =>
-            ['fee_plan.read'].includes(permission),
+            [
+              'fee_plan.read',
+              'fee_ledger.read',
+              'fee_ledger.read.limited',
+              'fee_charge.post',
+              'payment.record',
+            ].includes(permission),
           ) ? (
             <a className="overview-card" href="/dashboard/fees">
               <span className="card-icon">₹</span>

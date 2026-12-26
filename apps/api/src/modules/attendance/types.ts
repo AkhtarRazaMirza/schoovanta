@@ -1,4 +1,4 @@
-export type AttendanceStatusValue = 'present' | 'absent' | 'leave' | 'excused' | 'half_day';
+export type AttendanceStatusValue = 'present' | 'absent' | 'leave' | 'excused';
 
 export interface ActiveAcademicSessionItem {
   id: string;
@@ -124,6 +124,8 @@ export interface SubmitAttendanceSessionResult {
   id: string;
   status: string;
   submittedAt: Date | null;
+  unmarkedCount?: number;
+  idempotentReplay?: boolean;
 }
 
 export interface ReopenAttendanceSessionInput {
@@ -193,7 +195,9 @@ export interface AttendanceRepository {
   correctRecord(input: CorrectAttendanceRecordInput): Promise<CorrectAttendanceRecordResult>;
   getMonthlyReport?(input: {
     institutionId: string;
+    userId: string;
     academicSessionId: string;
     monthPrefix: string;
+    assignedClassOnly: boolean;
   }): Promise<Array<{ status: string; count: number }>>;
 }

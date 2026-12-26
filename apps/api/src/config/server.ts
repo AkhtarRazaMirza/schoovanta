@@ -14,6 +14,10 @@ import {
   createInstitutionsRouter,
   createPlatformInstitutionsRouter,
 } from '../modules/institutions/router.js';
+import {
+  createPlatformSchoolRegistrationRouter,
+  createPublicSchoolRegistrationRouter,
+} from '../modules/institutions/school-registration-router.js';
 import { createPlatformRouter } from '../modules/platform/router.js';
 import { sendError, sendSuccess } from '../http/responses.js';
 import { createErrorHandler } from '../http/error-handler.js';
@@ -94,6 +98,12 @@ export function createServer(
   });
 
   app.use('/api/v1/auth', createAuthRouter());
+  app.use('/api/v1/school-registration', createPublicSchoolRegistrationRouter());
+  app.use(
+    '/api/v1/platform/school-requests',
+    cookieMutationCsrfGuard,
+    createPlatformSchoolRegistrationRouter(),
+  );
   app.use(
     '/api/v1/platform/institutions',
     cookieMutationCsrfGuard,

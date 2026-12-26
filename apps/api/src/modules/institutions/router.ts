@@ -14,7 +14,11 @@ import { authRepository } from '../auth/repository.js';
 import type { AuthRepository } from '../auth/types.js';
 import { encryptWithKeyRing } from '../platform/crypto.js';
 import { platformRepository } from '../platform/repository.js';
-import { createRequireFreshMfaChallenge, createRequirePlatformOwner } from '../platform/router.js';
+import {
+  createRequireFreshMfaChallenge,
+  createRequirePlatformOwner,
+  createRequirePlatformPermission,
+} from '../platform/router.js';
 import type { PlatformRepository } from '../platform/types.js';
 import { institutionsRepository } from './repository.js';
 import type { InstitutionsRepository } from './types.js';
@@ -31,7 +35,7 @@ const createInstitutionSchema = z
     timezone: z.string().trim().min(2).max(64).default('Asia/Kolkata'),
     locale: z.string().trim().min(2).max(20).default('en-IN'),
     currency: z.string().trim().length(3).default('INR'),
-    ownerEmails: z.tuple([z.string().trim().email().max(254), z.string().trim().email().max(254)]),
+    ownerEmails: z.array(z.string().trim().email().max(254)).min(1).max(2),
     challengeId: z.string().uuid(),
     confirmed: z.literal(true),
   })
@@ -204,11 +208,15 @@ export function createPlatformInstitutionsRouter(
   const router = Router();
   const requireSession = createRequireSession(authRepo);
   const requirePlatformOwner = createRequirePlatformOwner(platformRepo);
+  const requirePlatformOnboarding = createRequirePlatformPermission(
+    platformRepo,
+    'platform.institution.onboard',
+  );
 
   router.post(
     '/',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformOnboarding,
     createRequireFreshMfaChallenge(platformRepo, 'platform.institution.create'),
     async (request, response, next) => {
       try {
@@ -218,14 +226,13 @@ export function createPlatformInstitutionsRouter(
           return;
         }
 
-        const email1 = parsed.data.ownerEmails[0].toLowerCase();
-        const email2 = parsed.data.ownerEmails[1].toLowerCase();
-        if (email1 === email2) {
+        const ownerEmails = parsed.data.ownerEmails.map((email) => email.toLowerCase());
+        if (new Set(ownerEmails).size !== ownerEmails.length) {
           sendError(
             response,
             400,
             'IDENTICAL_OWNER_EMAILS',
-            'Both initial School Owner invitations must use distinct email addresses.',
+            'Initial School Owner invitations must use distinct email addresses.',
           );
           return;
         }
@@ -262,7 +269,7 @@ export function createPlatformInstitutionsRouter(
           timezone: parsed.data.timezone,
           locale: parsed.data.locale,
           currency: parsed.data.currency,
-          invitations: [buildInvite(email1), buildInvite(email2)],
+          invitations: ownerEmails.map(buildInvite),
           now: new Date(),
         });
 
@@ -276,7 +283,7 @@ export function createPlatformInstitutionsRouter(
           {
             institutionId: result.institutionId,
             status: 'onboarding_pending',
-            invitationCount: 2,
+            invitationCount: ownerEmails.length,
           },
           201,
         );

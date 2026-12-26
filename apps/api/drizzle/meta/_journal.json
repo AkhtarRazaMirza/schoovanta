@@ -232,6 +232,27 @@
       "when": 1798096446898,
       "tag": "0032_normal_adam_destine",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798182846898,
+      "tag": "0033_attendance_unmarked_submit",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798271078629,
+      "tag": "0034_repair_account_lockouts_schema_drift",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798287123534,
+      "tag": "0035_school_registration_requests",
+      "breakpoints": true
     }
   ]
 }
