@@ -10,7 +10,6 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
       className={`theme-toggle ${className}`.trim()}
       type="button"
       onClick={toggleTheme}
-      aria-label={`Switch to ${next} theme`}
       aria-pressed={theme === 'dark'}
       title={`Switch to ${next} theme`}
     >

@@ -14,7 +14,11 @@ import { authRepository } from '../auth/repository.js';
 import type { AuthRepository } from '../auth/types.js';
 import { encryptWithKeyRing } from '../platform/crypto.js';
 import { platformRepository } from '../platform/repository.js';
-import { createRequireFreshMfaChallenge, createRequirePlatformOwner } from '../platform/router.js';
+import {
+  createRequireFreshMfaChallenge,
+  createRequirePlatformOwner,
+  createRequirePlatformPermission,
+} from '../platform/router.js';
 import type { PlatformRepository } from '../platform/types.js';
 import { institutionsRepository } from './repository.js';
 import type { InstitutionsRepository } from './types.js';
@@ -115,7 +119,7 @@ export function createInstitutionsRouter(
         sendSuccess(response, {
           ...status,
           recoveryInstructions:
-            'This institution is in restricted mode because no active School Owner remains. Contact the Platform Owner to issue a replacement School Owner invitation.',
+            'This institution is in restricted mode because fewer than two active School Owners remain. Contact the Platform Owner to issue a replacement School Owner invitation.',
         });
       } catch (error) {
         next(error);
@@ -204,11 +208,15 @@ export function createPlatformInstitutionsRouter(
   const router = Router();
   const requireSession = createRequireSession(authRepo);
   const requirePlatformOwner = createRequirePlatformOwner(platformRepo);
+  const requirePlatformOnboarding = createRequirePlatformPermission(
+    platformRepo,
+    'platform.institution.onboard',
+  );
 
   router.post(
     '/',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformOnboarding,
     createRequireFreshMfaChallenge(platformRepo, 'platform.institution.create'),
     async (request, response, next) => {
       try {
@@ -275,7 +283,7 @@ export function createPlatformInstitutionsRouter(
           {
             institutionId: result.institutionId,
             status: 'onboarding_pending',
-            invitationCount: result.invitationIds.length,
+            invitationCount: ownerEmails.length,
           },
           201,
         );

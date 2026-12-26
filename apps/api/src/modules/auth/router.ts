@@ -282,6 +282,10 @@ export function createAuthRouter(
         const accessJwt = signAccessToken(user.id, sessionId);
         const csrfToken = createCsrfToken();
 
+        const isPlatformOwner = repository.hasPlatformOwnerRole
+          ? await repository.hasPlatformOwnerRole(user.id)
+          : false;
+
         await accountLockout.reset(lockoutKey);
         await loginRateLimit.reset(request);
 
@@ -292,6 +296,7 @@ export function createAuthRouter(
         sendSuccess(response, {
           user: { id: user.id, email: user.email, fullName: user.fullName },
           institution,
+          isPlatformOwner,
           expiresAt: expiresAt.toISOString(),
         });
       } catch (error) {

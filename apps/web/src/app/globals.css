@@ -4078,6 +4078,11 @@ textarea {
   }
 }
 
+/* Keep the small auth eyebrow readable on the dark sign-in surface. */
+.auth-panel-heading > .eyebrow {
+  color: #e2a477;
+}
+
 /* Development dashboard picker is rendered only when both public preview flags are enabled. */
 .dev-preview-login {
   margin-top: 24px;
@@ -4127,6 +4132,12 @@ textarea {
   width: 100%;
   margin-top: 0;
 }
+:root[data-theme='light'] .auth-panel-heading > .eyebrow {
+  color: #a6533b;
+}
+:root[data-theme='light'] .dev-preview-login-eyebrow {
+  color: #80551f;
+}
 :root[data-theme='light'] .dev-preview-login {
   border-color: #dfc8ad;
   background: #f5e9d9;
@@ -4135,7 +4146,7 @@ textarea {
   color: #29382f;
 }
 :root[data-theme='light'] .dev-preview-login > div > p:last-child {
-  color: #68756a;
+  color: #59645b;
 }
 :root[data-theme='light'] .dev-preview-login label {
   color: #405344;
@@ -4256,6 +4267,41 @@ textarea {
     width: 100%;
   }
 }
+
+/* Stack appearance above the account row on narrow screens to prevent overlap. */
+@media (max-width: 620px) {
+  .sidebar-bottom {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .sidebar-theme-toggle {
+    width: 100%;
+    flex: 0 0 100%;
+  }
+
+  .sidebar-user {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .sidebar-user > span:nth-child(2) {
+    min-width: 0;
+  }
+
+  .sign-out-button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+/* Preserve readable contrast for the auth-page appearance control in dark mode. */
+:root[data-theme='dark'] .auth-page .theme-toggle {
+  border-color: #41463d;
+  background: #20251f;
+  color: #d8dfd1;
+}
+
 /* Platform Owner console */
 .platform-shell {
   display: grid;

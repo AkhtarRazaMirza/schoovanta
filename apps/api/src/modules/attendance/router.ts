@@ -13,7 +13,18 @@ import { attendanceRepository } from './repository.js';
 import type { AttendanceRepository } from './types.js';
 
 const dateSchema = z.iso.date();
-const attendanceStatusSchema = z.enum(['present', 'absent', 'leave', 'excused', 'half_day']);
+const attendanceStatusSchema = z.enum(['present', 'absent', 'leave', 'excused']);
+
+function institutionLocalDate(timeZone: string, instant = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+  const byType = new Map(parts.map((part) => [part.type, part.value]));
+  return `${byType.get('year')}-${byType.get('month')}-${byType.get('day')}`;
+}
 const createSessionSchema = z
   .object({
     classOfferingId: z.string().uuid(),
@@ -162,15 +173,15 @@ export function createAttendanceRouter(
       'attendance.read.assigned_class',
     ]),
     async (request, response, next) => {
+      const auth = (request as AuthenticatedRequest).auth!;
       const parsedDate =
         request.query.date === undefined
-          ? dateSchema.safeParse(new Date().toISOString().slice(0, 10))
+          ? dateSchema.safeParse(institutionLocalDate(auth.institution!.timezone))
           : dateSchema.safeParse(request.query.date);
       if (!parsedDate.success) {
         sendError(response, 400, 'VALIDATION_ERROR', 'date must be a valid calendar date.');
         return;
       }
-      const auth = (request as AuthenticatedRequest).auth!;
       try {
         const summaries = await repository.listSessions({
           institutionId: auth.institution!.id,
@@ -601,11 +612,7 @@ export function createAttendanceRouter(
   router.get(
     '/reports/monthly',
     ...requireSchool,
-    requireAnyPermission([
-      'attendance.read',
-      'attendance.read.limited',
-      'attendance.read.assigned_class',
-    ]),
+    requireAnyPermission(['report.attendance.read', 'report.attendance.read.assigned_class']),
     async (request, response, next) => {
       const academicSessionId = z.string().uuid().safeParse(request.query.academicSessionId);
       const month = z
@@ -627,10 +634,15 @@ export function createAttendanceRouter(
       }
       const auth = (request as AuthenticatedRequest).auth!;
       try {
+        const permissions = auth.institution!.permissions;
         const summary = await repository.getMonthlyReport({
           institutionId: auth.institution!.id,
+          userId: auth.user.id,
           academicSessionId: academicSessionId.data,
           monthPrefix: month.data,
+          assignedClassOnly:
+            permissions.includes('report.attendance.read.assigned_class') &&
+            !permissions.includes('report.attendance.read'),
         });
         sendSuccess(response, { month: month.data, summary });
       } catch (error) {

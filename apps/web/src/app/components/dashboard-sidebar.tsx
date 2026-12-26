@@ -31,7 +31,18 @@ const navigation = [
       'academic_session.manage',
     ],
   },
-  { href: '/dashboard/fees', label: 'Fees', icon: '₹', permissions: ['fee_plan.read'] },
+  {
+    href: '/dashboard/fees',
+    label: 'Fees',
+    icon: '₹',
+    permissions: [
+      'fee_plan.read',
+      'fee_ledger.read',
+      'fee_ledger.read.limited',
+      'fee_charge.post',
+      'payment.record',
+    ],
+  },
   {
     href: '/dashboard/attendance',
     label: 'Attendance',

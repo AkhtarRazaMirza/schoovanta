@@ -4,6 +4,7 @@ import { sendError, sendSuccess } from '../../http/responses.js';
 import {
   createRequireInstitution,
   createRequireSession,
+  requireAnyPermission,
   requirePermission,
   type AuthenticatedRequest,
 } from '../auth/middleware.js';
@@ -30,8 +31,8 @@ const createChargeSchema = z
 const recordPaymentSchema = z
   .object({
     feeRecordId: z.string().uuid(),
-    studentId: z.string().uuid(),
-    academicSessionId: z.string().uuid(),
+    studentId: z.string().uuid().optional(),
+    academicSessionId: z.string().uuid().optional(),
     paymentMethodId: z.string().uuid(),
     amountPaise: z.number().int().min(1).max(2_000_000_000),
     paidOn: z.iso.date(),
@@ -172,6 +173,10 @@ export function createFeesRouter(
           );
           return;
         }
+        if (code === 'FEE_CATEGORY_INACTIVE') {
+          sendError(response, 422, 'FEE_CATEGORY_INACTIVE', 'Fee category is inactive.');
+          return;
+        }
         if (code === '23503') {
           sendError(
             response,
@@ -203,15 +208,41 @@ export function createFeesRouter(
           actorUserId: auth.user.id,
           ...parsed.data,
         });
-        sendSuccess(response, recorded, 201);
+        sendSuccess(response, recorded, recorded.idempotentReplay ? 200 : 201);
       } catch (error) {
         const code = (error as { code?: string }).code;
         if (code === 'FEE_RECORD_NOT_FOUND') {
           sendError(response, 404, 'FEE_RECORD_NOT_FOUND', 'Fee record not found.');
           return;
         }
-        if (code === '23505') {
-          sendError(response, 409, 'DUPLICATE_PAYMENT_IDEMPOTENCY', 'Duplicate idempotencyKey.');
+        if (code === 'PAYMENT_METHOD_NOT_FOUND') {
+          sendError(response, 404, 'PAYMENT_METHOD_NOT_FOUND', 'Payment method not found.');
+          return;
+        }
+        if (code === 'PAYMENT_METHOD_INACTIVE') {
+          sendError(response, 422, 'PAYMENT_METHOD_INACTIVE', 'Payment method is inactive.');
+          return;
+        }
+        if (code === 'FEE_SESSION_MISMATCH') {
+          sendError(
+            response,
+            422,
+            'FEE_SESSION_MISMATCH',
+            'Academic session does not match the selected fee record.',
+          );
+          return;
+        }
+        if (code === 'FEE_OVERPAYMENT' || code === 'INVALID_PAYMENT_AMOUNT') {
+          sendError(response, 422, code, (error as Error).message);
+          return;
+        }
+        if (code === 'IDEMPOTENCY_CONFLICT' || code === '23505') {
+          sendError(
+            response,
+            409,
+            'DUPLICATE_PAYMENT_IDEMPOTENCY',
+            'Idempotency key was already used with a different payment payload.',
+          );
           return;
         }
         next(error);
@@ -220,9 +251,32 @@ export function createFeesRouter(
   );
 
   router.get(
+    '/students',
+    ...requireSchool,
+    requireAnyPermission([
+      'fee_ledger.read',
+      'fee_ledger.read.limited',
+      'fee_charge.post',
+      'payment.record',
+    ]),
+    async (request, response, next) => {
+      if (!repository.listSelectableStudents) {
+        sendSuccess(response, []);
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        sendSuccess(response, await repository.listSelectableStudents(auth.institution!.id));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
     '/students/:studentId',
     ...requireSchool,
-    requirePermission('fee_ledger.read'),
+    requireAnyPermission(['fee_ledger.read', 'fee_ledger.read.limited']),
     async (request, response, next) => {
       const studentId = String(request.params.studentId ?? '');
       if (!z.string().uuid().safeParse(studentId).success) {
@@ -241,7 +295,7 @@ export function createFeesRouter(
   router.get(
     '/summary',
     ...requireSchool,
-    requirePermission('fee_ledger.read'),
+    requireAnyPermission(['fee_ledger.read', 'fee_ledger.read.limited']),
     async (request, response, next) => {
       const sessionId =
         typeof request.query.academicSessionId === 'string'

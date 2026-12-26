@@ -672,7 +672,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
     const instId = created.institutionId;
 
     try {
-      // 1st owner accepts -> institution becomes active; second owner is optional
+      // 1st owner accepts -> institution becomes active
       const acc1 = await authRepository.acceptInvitation!(
         hashInvitationToken(token1),
         new Date(),
@@ -690,7 +690,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
         .where(eq(institutions.id, instId));
       expect(afterFirst?.status).toBe('active');
 
-      // 2nd owner may accept later and joins an already active institution
+      // Optional 2nd owner can accept after activation without changing institution status
       const acc2 = await authRepository.acceptInvitation!(
         hashInvitationToken(token2),
         new Date(),
@@ -708,7 +708,7 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
         .where(eq(institutions.id, instId));
       expect(afterSecond?.status).toBe('active');
 
-      // Revoking Owner 1 leaves the remaining active owner in full control
+      // Revoking Owner 1 membership leaves the other active owner in place
       if (acc1.status === 'accepted' && acc2.status === 'accepted') {
         const [m1] = await db
           .select({ id: institutionMemberships.id })
@@ -742,6 +742,80 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
           );
         expect(revokedRole?.revokedAt).not.toBeNull();
       }
+      // A single School Owner invitation is sufficient to activate a new institution.
+      const singleOwnerSuffix = `${suffix}-single`;
+      const singleOwnerToken = createInvitationToken();
+      const singleOwnerInvitationId = randomUUID();
+      const singleOwner = await institutionsRepository.createOnboardingInstitution({
+        actorUserId: platformOwner.id,
+        name: `Single Owner School ${suffix}`,
+        slug: `single-owner-school-${suffix}`,
+        timezone: 'Asia/Kolkata',
+        locale: 'en-IN',
+        currency: 'INR',
+        invitations: [
+          {
+            id: singleOwnerInvitationId,
+            email: `single-owner-${singleOwnerSuffix}@schoovanta.test`,
+            tokenHash: hashInvitationToken(singleOwnerToken),
+            encryptedOutbox: encryptWithKeyRing(
+              JSON.stringify({ inviteUrl: 'http://localhost:3000/accept', institutionName: 'S' }),
+              `outbox:${singleOwnerInvitationId}`,
+              'OUTBOX_ENCRYPTION_KEYS_JSON',
+            ),
+            providerIdempotencyKey: `idem-single-${suffix}`,
+          },
+        ],
+        now: new Date(),
+      });
+      expect(singleOwner.ok).toBe(true);
+      if (singleOwner.ok) {
+        const acceptedSingleOwner = await authRepository.acceptInvitation!(
+          hashInvitationToken(singleOwnerToken),
+          new Date(),
+          undefined,
+          {
+            fullName: 'Single Owner',
+            passwordHash: await hashPassword('Single-Owner-Pass-123!'),
+          },
+        );
+        expect(acceptedSingleOwner.status).toBe('accepted');
+        const [singleOwnerInstitution] = await db
+          .select({ status: institutions.status })
+          .from(institutions)
+          .where(eq(institutions.id, singleOwner.institutionId));
+        expect(singleOwnerInstitution?.status).toBe('active');
+        await db
+          .delete(emailDeliveryOutbox)
+          .where(
+            sql`${emailDeliveryOutbox.invitationId} IN (SELECT id FROM institution_invitations WHERE institution_id = ${singleOwner.institutionId})`,
+          );
+        await db
+          .delete(institutionOwnerSeats)
+          .where(eq(institutionOwnerSeats.institutionId, singleOwner.institutionId));
+        await db
+          .delete(membershipRoles)
+          .where(eq(membershipRoles.institutionId, singleOwner.institutionId));
+        await db
+          .delete(institutionMemberships)
+          .where(eq(institutionMemberships.institutionId, singleOwner.institutionId));
+        await db
+          .delete(institutionInvitations)
+          .where(eq(institutionInvitations.institutionId, singleOwner.institutionId));
+        await db
+          .delete(auditEvents)
+          .where(eq(auditEvents.institutionId, singleOwner.institutionId));
+        await db
+          .delete(platformAuditEvents)
+          .where(eq(platformAuditEvents.institutionId, singleOwner.institutionId));
+        await db
+          .delete(institutionSettings)
+          .where(eq(institutionSettings.institutionId, singleOwner.institutionId));
+        await db.delete(institutions).where(eq(institutions.id, singleOwner.institutionId));
+        await db
+          .delete(users)
+          .where(eq(users.email, `single-owner-${singleOwnerSuffix}@schoovanta.test`));
+      }
     } finally {
       await db
         .delete(emailDeliveryOutbox)
@@ -763,6 +837,64 @@ describe('Day 5 PostgreSQL integration (requires 0029)', () => {
       await db.delete(institutionSettings).where(eq(institutionSettings.institutionId, instId));
       await db.delete(institutions).where(eq(institutions.id, instId));
       await db.delete(users).where(sql`${users.email} LIKE ${`%-${suffix}@schoovanta.test`}`);
+    }
+  });
+
+  it('rejects a School Owner invitation without its matching owner seat before creating an account', async () => {
+    const { randomUUID } = await import('node:crypto');
+    const { eq } = await import('drizzle-orm');
+    const { authRepository } = await import('../src/modules/auth/repository.js');
+    const { hashPassword } = await import('../src/modules/auth/password.js');
+    const { institutionInvitations, institutions, users } = await import('../src/db/schema.js');
+
+    const suffix = randomUUID();
+    const ownerEmail = 'orphan-owner-' + suffix + '@schoovanta.test';
+    const tokenHash = randomUUID().replaceAll('-', '').padEnd(64, '0');
+    const [actor] = await db
+      .insert(users)
+      .values({
+        email: 'orphan-actor-' + suffix + '@schoovanta.test',
+        fullName: 'Test Platform Owner',
+        passwordHash: await hashPassword('Orphan-Actor-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [institution] = await db
+      .insert(institutions)
+      .values({
+        name: 'Orphan Owner School ' + suffix,
+        slug: 'orphan-owner-school-' + suffix,
+        status: 'onboarding_pending',
+      })
+      .returning({ id: institutions.id });
+    const [invitation] = await db
+      .insert(institutionInvitations)
+      .values({
+        institutionId: institution.id,
+        invitedEmail: ownerEmail,
+        intendedRole: 'school_owner',
+        tokenHash,
+        expiresAt: new Date(Date.now() + 60_000),
+        createdByUserId: actor.id,
+      })
+      .returning({ id: institutionInvitations.id });
+
+    try {
+      const result = await authRepository.acceptInvitation!(tokenHash, new Date(), undefined, {
+        fullName: 'Orphan Owner',
+        passwordHash: await hashPassword('Orphan-Owner-Pass-123!'),
+      });
+
+      expect(result).toEqual({ status: 'owner_seat_conflict' });
+      const [unexpectedUser] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      expect(unexpectedUser).toBeUndefined();
+    } finally {
+      await db.delete(institutionInvitations).where(eq(institutionInvitations.id, invitation.id));
+      await db.delete(institutions).where(eq(institutions.id, institution.id));
+      await db.delete(users).where(eq(users.id, actor.id));
     }
   });
 
@@ -1206,11 +1338,24 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
         }),
       ).toBe(false);
 
-      // Day 6: SupportAccessContext and Migration Governance use the single V1 Platform Owner role.
+      // 2. Platform Owner-only V1 support access and migration governance.
+      const [supportActor] = await db
+        .insert(users)
+        .values({
+          email: `powner-support-${suffix}@schoovanta.test`,
+          fullName: 'Platform Owner Support Operator',
+          passwordHash: await hashPassword('Owner-Support-Pass-123!'),
+          isActive: true,
+        })
+        .returning({ id: users.id });
+      await db
+        .insert(platformRoleAssignments)
+        .values({ userId: supportActor.id, role: 'platform_owner' });
+
       const { grantId } = await platformRepository.requestSupportAccessGrant!({
         institutionId: instA.id,
-        requestedByUserId: owner.id,
-        recipientUserId: owner.id,
+        requestedByUserId: supportActor.id,
+        recipientUserId: supportActor.id,
         supportCaseId: `CASE-${suffix}`,
         purpose: 'Inspect class record',
         resources: [{ resourceType: 'school_class', resourceId: 'cls-1' }],
@@ -1233,7 +1378,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
 
       const ctxOk = await platformRepository.resolveSupportAccessContext!({
         grantId,
-        actorUserId: owner.id,
+        actorUserId: supportActor.id,
         institutionId: instA.id,
         supportCaseId: `CASE-${suffix}`,
         resourceType: 'school_class',
@@ -1244,7 +1389,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: owner.id,
+          actorUserId: supportActor.id,
           institutionId: instB.id,
           supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
@@ -1263,7 +1408,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: owner.id,
+          actorUserId: supportActor.id,
           institutionId: instA.id,
           supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
@@ -1287,7 +1432,14 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
           now,
         }),
       ).toEqual({ ok: false, reason: 'self_approval_forbidden' });
-      // A second independent platform approver is intentionally unavailable in V1.
+      const migExec = await platformRepository.executeProductionMigration!({
+        actorUserId: supportActor.id,
+        approvalEventId: migApproval.approvalEventId,
+        migrationName: '0030_future.sql',
+        checksum: 'sha256-abc12345',
+        now,
+      });
+      expect(migExec.ok).toBe(true);
 
       // 3. Days 9-10: Academic Session lifecycle + Class deactivation + DEC-029 Section reuse
       const sess1 = await schoolRepository.createAcademicSession({
@@ -1476,9 +1628,20 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       .returning({ id: users.id });
 
     await db.insert(platformRoleAssignments).values({ userId: owner.id, role: 'platform_owner' });
+    const [legacyAdministrator] = await db
+      .insert(users)
+      .values({
+        email: `d6-legacy-admin-${suffix}@schoovanta.test`,
+        fullName: 'Legacy Platform Role Record',
+        passwordHash: await hashPassword('Legacy-Role-Pass-123!'),
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    await db
+      .insert(platformRoleAssignments)
+      .values({ userId: legacyAdministrator.id, role: 'platform_administrator' });
 
-    // V1 intentionally has one platform role: Platform Owner.
-    const adminId = owner.id;
+    const platformOwnerId = owner.id;
 
     const [instA] = await db
       .insert(institutions)
@@ -1500,41 +1663,41 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
     try {
       // 1. Seeded platform RBAC & separation from school membership
       expect(
-        await platformRepository.hasPlatformPermission!(owner.id, 'platform.institution.onboard'),
-      ).toBe(true);
-      expect(
         await platformRepository.hasPlatformPermission!(owner.id, 'platform.school.restore'),
       ).toBe(true);
       expect(
-        await platformRepository.hasPlatformPermission!(adminId, 'platform.school.suspend'),
-      ).toBe(true);
-      expect(
-        await platformRepository.hasPlatformPermission!(adminId, 'platform.support.request'),
+        await platformRepository.hasPlatformPermission!(platformOwnerId, 'platform.school.suspend'),
       ).toBe(true);
       expect(
         await platformRepository.hasPlatformPermission!(
-          adminId,
+          platformOwnerId,
+          'platform.support.request',
+        ),
+      ).toBe(true);
+      expect(
+        await platformRepository.hasPlatformPermission!(
+          platformOwnerId,
           'platform.migration.execute_approved',
         ),
       ).toBe(true);
       expect(
-        await platformRepository.hasPlatformPermission!(
-          schoolUser.id,
-          'platform.institution.onboard',
-        ),
-      ).toBe(false);
-      expect(
-        await platformRepository.hasPlatformPermission!(schoolUser.id, 'platform.school.restore'),
-      ).toBe(false);
+        await platformRepository.hasPlatformPermission!(platformOwnerId, 'platform.school.restore'),
+      ).toBe(true);
       expect(
         await platformRepository.hasPlatformPermission!(schoolUser.id, 'platform.school.suspend'),
       ).toBe(false);
       expect(await platformRepository.hasPlatformRole(schoolUser.id, 'platform_owner')).toBe(false);
+      expect(
+        await platformRepository.hasPlatformPermission!(
+          legacyAdministrator.id,
+          'platform.school.suspend',
+        ),
+      ).toBe(false);
 
       // 2. Emergency suspension notifies Platform Owner & Owner restores
       expect(
         await platformRepository.suspendInstitution!({
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           reason: 'Suspected credential compromise',
           incidentRef: `INC-${suffix}`,
@@ -1560,8 +1723,8 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       // 3. SupportAccessContext immutability, case/recipient/institution/expiry/revocation/write approval
       const { grantId } = await platformRepository.requestSupportAccessGrant!({
         institutionId: instA.id,
-        requestedByUserId: adminId,
-        recipientUserId: adminId,
+        requestedByUserId: platformOwnerId,
+        recipientUserId: platformOwnerId,
         supportCaseId: `CASE-D6-${suffix}`,
         purpose: 'Investigate attendance discrepancy',
         resources: [{ resourceType: 'attendance_session', resourceId: 'att-1' }],
@@ -1575,7 +1738,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
 
       const ctx = await platformRepository.resolveSupportAccessContext!({
         grantId,
-        actorUserId: adminId,
+        actorUserId: platformOwnerId,
         institutionId: instA.id,
         supportCaseId: `CASE-D6-${suffix}`,
         resourceType: 'attendance_session',
@@ -1589,7 +1752,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: '',
           resourceType: 'attendance_session',
@@ -1600,7 +1763,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: 'WRONG-CASE',
           resourceType: 'attendance_session',
@@ -1622,7 +1785,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instB.id,
           supportCaseId: `CASE-D6-${suffix}`,
           resourceType: 'attendance_session',
@@ -1633,7 +1796,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-D6-${suffix}`,
           resourceType: 'attendance_session',
@@ -1713,8 +1876,8 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
 
       const { grantId: svcGrantId } = await platformRepository.requestSupportAccessGrant!({
         institutionId: instA.id,
-        requestedByUserId: adminId,
-        recipientUserId: adminId,
+        requestedByUserId: platformOwnerId,
+        recipientUserId: platformOwnerId,
         supportCaseId: `CASE-SVC-${suffix}`,
         purpose: 'Support read attendance session and patch institution settings',
         resources: [
@@ -1733,7 +1896,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.readAttendanceSessionWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: 'WRONG-CASE',
           sessionId: attRow.id,
@@ -1744,7 +1907,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.updateInstitutionSettingsWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           excusedEnabled: true,
@@ -1757,7 +1920,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       // Valid support read succeeds and propagates server requestId into SupportAccessContext & audit
       const readOk = await platformRepository.readAttendanceSessionWithSupportContext!({
         grantId: svcGrantId,
-        actorUserId: adminId,
+        actorUserId: platformOwnerId,
         institutionId: instA.id,
         supportCaseId: `CASE-SVC-${suffix}`,
         sessionId: attRow.id,
@@ -1777,7 +1940,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         resourceType: 'institution_settings',
         resourceId: instA.id,
         actionCode: 'institution.settings.support_patch',
-        requestedByUserId: adminId,
+        requestedByUserId: platformOwnerId,
         approvedByOwnerUserId: owner.id,
         requestReason: 'Enable excused status for school',
         decisionReason: 'Approved one-time settings patch',
@@ -1785,7 +1948,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       });
       const writeOk = await platformRepository.updateInstitutionSettingsWithSupportContext!({
         grantId: svcGrantId,
-        actorUserId: adminId,
+        actorUserId: platformOwnerId,
         institutionId: instA.id,
         supportCaseId: `CASE-SVC-${suffix}`,
         excusedEnabled: true,
@@ -1846,7 +2009,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(supportPatchAudit?.actorUserId).toBeNull();
       expect(
         (supportPatchAudit?.metadata as { supportActorUserId?: string }).supportActorUserId,
-      ).toBe(adminId);
+      ).toBe(platformOwnerId);
       expect(
         (supportPatchAudit?.metadata as { supportAccessGrantId?: string }).supportAccessGrantId,
       ).toBe(svcGrantId);
@@ -1858,7 +2021,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         resourceType: 'institution_settings',
         resourceId: instA.id,
         actionCode: 'institution.settings.support_patch',
-        requestedByUserId: adminId,
+        requestedByUserId: platformOwnerId,
         approvedByOwnerUserId: owner.id,
         requestReason: 'Verify generated requestId propagation',
         decisionReason: 'Approved generated requestId test',
@@ -1867,7 +2030,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       const generatedReqWrite =
         await platformRepository.updateInstitutionSettingsWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           excusedEnabled: false,
@@ -1903,7 +2066,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.updateInstitutionSettingsWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           excusedEnabled: false,
@@ -1920,7 +2083,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         resourceType: 'institution_settings',
         resourceId: instA.id,
         actionCode: 'institution.settings.support_patch',
-        requestedByUserId: adminId,
+        requestedByUserId: platformOwnerId,
         approvedByOwnerUserId: owner.id,
         requestReason: 'Prepare write before revocation race',
         decisionReason: 'Approved before revocation',
@@ -1935,7 +2098,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         }),
         platformRepository.readAttendanceSessionWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           sessionId: attRow.id,
@@ -1944,7 +2107,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         }),
         platformRepository.updateInstitutionSettingsWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           excusedEnabled: false,
@@ -1956,7 +2119,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.readAttendanceSessionWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           sessionId: attRow.id,
@@ -1967,7 +2130,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
       expect(
         await platformRepository.updateInstitutionSettingsWithSupportContext!({
           grantId: svcGrantId,
-          actorUserId: adminId,
+          actorUserId: platformOwnerId,
           institutionId: instA.id,
           supportCaseId: `CASE-SVC-${suffix}`,
           excusedEnabled: false,
@@ -1977,22 +2140,44 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         }),
       ).toEqual({ ok: false, reason: 'support_access_denied' });
 
-      // V1 has one Platform Owner; requester self-approval must remain blocked.
+      // 4. Migration approval is single-use and concurrent execution allows exactly 1 winner
       const migApproval = await platformRepository.approveProductionMigration!({
         actorUserId: owner.id,
         migrationName: `0030_d6_${suffix}.sql`,
         checksum: 'sha256-d6-checksum',
         now,
       });
-      expect(
-        await platformRepository.executeProductionMigration!({
-          actorUserId: owner.id,
+      const [migrationExecutor] = await db
+        .insert(users)
+        .values({
+          email: `d6-powner-exec-${suffix}@schoovanta.test`,
+          fullName: 'Day 6 Platform Owner Executor',
+          passwordHash: await hashPassword('Owner-Executor-Pass-123!'),
+          isActive: true,
+        })
+        .returning({ id: users.id });
+      await db
+        .insert(platformRoleAssignments)
+        .values({ userId: migrationExecutor.id, role: 'platform_owner' });
+      const [m1, m2] = await Promise.all([
+        platformRepository.executeProductionMigration!({
+          actorUserId: migrationExecutor.id,
           approvalEventId: migApproval.approvalEventId,
           migrationName: `0030_d6_${suffix}.sql`,
           checksum: 'sha256-d6-checksum',
           now,
         }),
-      ).toEqual({ ok: false, reason: 'self_approval_forbidden' });
+        platformRepository.executeProductionMigration!({
+          actorUserId: migrationExecutor.id,
+          approvalEventId: migApproval.approvalEventId,
+          migrationName: `0030_d6_${suffix}.sql`,
+          checksum: 'sha256-d6-checksum',
+          now,
+        }),
+      ]);
+      expect([m1.ok, m2.ok].filter(Boolean)).toHaveLength(1);
+      const failedMig = m1.ok ? m2 : m1;
+      expect(failedMig).toEqual({ ok: false, reason: 'already_executed' });
     } finally {
       try {
         await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instA.id));
@@ -2685,20 +2870,17 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
         .where(eq(students.id, stuB.id));
       expect(stuBAfter.fullName).toBe('Student Bravo Secret');
 
-      // C2. Import routes are deliberately fail-closed at the HTTP permission gate until
-      // student.import / student.import.approve are defined and granted by an approved policy.
-      // These 403s are authorization denials, not HTTP tenant-isolation proofs; repository
-      // isolation is verified separately against PostgreSQL below.
-      const stageImportDenied = await request(app)
+      // C2. Import routes enforce validation (400) and cross-tenant isolation (404 on foreign batchB.id).
+      const stageImportInvalid = await request(app)
         .post('/api/v1/imports/batches')
         .set('Cookie', cookieA)
         .set(mutHeaders)
         .send({});
-      expect(stageImportDenied.status).toBe(403);
+      expect(stageImportInvalid.status).toBe(400);
       expect(
         (await request(app).get(`/api/v1/imports/batches/${batchB.id}`).set('Cookie', cookieA))
           .status,
-      ).toBe(403);
+      ).toBe(404);
       expect(
         (
           await request(app)
@@ -2707,7 +2889,7 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
             .set(mutHeaders)
             .send({})
         ).status,
-      ).toBe(403);
+      ).toBe(404);
       expect(
         (
           await request(app)
@@ -2716,7 +2898,7 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
             .set(mutHeaders)
             .send({})
         ).status,
-      ).toBe(403);
+      ).toBe(404);
       expect(await importsRepository.getBatch(instA.id, batchB.id)).toBeUndefined();
       expect(
         await importsRepository.approveBatch({
@@ -3090,7 +3272,7 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
         ).status,
       ).toBe(404);
 
-      // Imports: stageBatch with foreign academicSessionId (403 when student.import unseeded)
+      // Imports: stageBatch with foreign academicSessionId fails closed (404)
       expect(
         (
           await request(app)
@@ -3102,7 +3284,7 @@ describe('Day 7 Comprehensive PG 17 Two-Institution Adversarial Tenant-Isolation
               rows: [{ admissionNo: `IMP-${suffix}`, fullName: 'Import Hack' }],
             })
         ).status,
-      ).toBe(403);
+      ).toBe(404);
       await expect(
         importsRepository.stageBatch({
           institutionId: instA.id,
@@ -4804,5 +4986,337 @@ describe('Day 11 PostgreSQL staff invitation and membership lifecycle', () => {
       await db.delete(users).where(eq(users.id, accountant.id));
       await db.delete(users).where(eq(users.id, tenantBUser.id));
     }
+  });
+});
+
+describe('Teacher monthly attendance report authorization scope', () => {
+  it('limits assigned-class reports by section and effective assignment dates and excludes cancelled sessions', async () => {
+    const { attendanceRepository } = await import('../src/modules/attendance/repository.js');
+    const {
+      academicSessions,
+      attendanceRecords,
+      attendanceSessions,
+      classOfferings,
+      institutions,
+      institutionMemberships,
+      membershipRoles,
+      schoolClasses,
+      sectionOfferings,
+      sections,
+      staff,
+      studentEnrollments,
+      studentPlacements,
+      students,
+      teacherAssignments,
+      users,
+    } = await import('../src/db/schema.js');
+    const suffix = crypto.randomUUID();
+
+    const [teacherUser] = await db
+      .insert(users)
+      .values({
+        email: `rbac-report-${suffix}@schoovanta.test`,
+        fullName: 'RBAC Report Teacher',
+        passwordHash: 'test-only-password-hash',
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    const [institution] = await db
+      .insert(institutions)
+      .values({
+        name: `RBAC Report School ${suffix}`,
+        slug: `rbac-report-${suffix}`,
+        status: 'active',
+      })
+      .returning({ id: institutions.id });
+    const [teacherMembership] = await db
+      .insert(institutionMemberships)
+      .values({
+        institutionId: institution.id,
+        userId: teacherUser.id,
+        status: 'active',
+        joinedAt: new Date(),
+      })
+      .returning({ id: institutionMemberships.id });
+    await db.insert(membershipRoles).values({
+      institutionId: institution.id,
+      membershipId: teacherMembership.id,
+      role: 'teacher',
+    });
+    const [academicSession] = await db
+      .insert(academicSessions)
+      .values({
+        institutionId: institution.id,
+        name: `RBAC Report AY ${suffix}`,
+        startsOn: '2026-04-01',
+        endsOn: '2027-03-31',
+        status: 'active',
+      })
+      .returning({ id: academicSessions.id });
+    const [schoolClass] = await db
+      .insert(schoolClasses)
+      .values({ institutionId: institution.id, name: `RBAC Report Class ${suffix}`, sortOrder: 1 })
+      .returning({ id: schoolClasses.id });
+    const [classOffering] = await db
+      .insert(classOfferings)
+      .values({
+        institutionId: institution.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        sectionsEnabled: true,
+      })
+      .returning({ id: classOfferings.id });
+    const [assignedSection] = await db
+      .insert(sections)
+      .values({ institutionId: institution.id, schoolClassId: schoolClass.id, code: 'A1' })
+      .returning({ id: sections.id });
+    const [unassignedSection] = await db
+      .insert(sections)
+      .values({ institutionId: institution.id, schoolClassId: schoolClass.id, code: 'A2' })
+      .returning({ id: sections.id });
+    const [assignedSectionOffering] = await db
+      .insert(sectionOfferings)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        sectionId: assignedSection.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        sectionsEnabled: true,
+        label: 'A1',
+      })
+      .returning({ id: sectionOfferings.id });
+    const [unassignedSectionOffering] = await db
+      .insert(sectionOfferings)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        sectionId: unassignedSection.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        sectionsEnabled: true,
+        label: 'A2',
+      })
+      .returning({ id: sectionOfferings.id });
+
+    const [assignedStudent] = await db
+      .insert(students)
+      .values({
+        institutionId: institution.id,
+        admissionNumber: `RBAC-A-${suffix}`,
+        fullName: 'Assigned Student',
+        admissionDate: '2026-04-01',
+      })
+      .returning({ id: students.id });
+    const [unassignedStudent] = await db
+      .insert(students)
+      .values({
+        institutionId: institution.id,
+        admissionNumber: `RBAC-B-${suffix}`,
+        fullName: 'Unassigned Student',
+        admissionDate: '2026-04-01',
+      })
+      .returning({ id: students.id });
+    const [assignedEnrollment] = await db
+      .insert(studentEnrollments)
+      .values({
+        institutionId: institution.id,
+        studentId: assignedStudent.id,
+        classOfferingId: classOffering.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        startsOn: '2026-04-01',
+        createdByUserId: teacherUser.id,
+      })
+      .returning({ id: studentEnrollments.id });
+    const [unassignedEnrollment] = await db
+      .insert(studentEnrollments)
+      .values({
+        institutionId: institution.id,
+        studentId: unassignedStudent.id,
+        classOfferingId: classOffering.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        startsOn: '2026-04-01',
+        createdByUserId: teacherUser.id,
+      })
+      .returning({ id: studentEnrollments.id });
+    const [assignedPlacement] = await db
+      .insert(studentPlacements)
+      .values({
+        institutionId: institution.id,
+        studentEnrollmentId: assignedEnrollment.id,
+        studentId: assignedStudent.id,
+        classOfferingId: classOffering.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        sectionsEnabled: true,
+        startsOn: '2026-04-01',
+        approvedByUserId: teacherUser.id,
+      })
+      .returning({ id: studentPlacements.id });
+    const [unassignedPlacement] = await db
+      .insert(studentPlacements)
+      .values({
+        institutionId: institution.id,
+        studentEnrollmentId: unassignedEnrollment.id,
+        studentId: unassignedStudent.id,
+        classOfferingId: classOffering.id,
+        schoolClassId: schoolClass.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: unassignedSectionOffering.id,
+        sectionsEnabled: true,
+        startsOn: '2026-04-01',
+        approvedByUserId: teacherUser.id,
+      })
+      .returning({ id: studentPlacements.id });
+    const [teacherStaff] = await db
+      .insert(staff)
+      .values({
+        institutionId: institution.id,
+        userId: teacherUser.id,
+        fullName: 'RBAC Report Teacher',
+        designation: 'Teacher',
+      })
+      .returning({ id: staff.id });
+    await db.insert(teacherAssignments).values({
+      institutionId: institution.id,
+      staffId: teacherStaff.id,
+      classOfferingId: classOffering.id,
+      sectionOfferingId: assignedSectionOffering.id,
+      sectionsEnabled: true,
+      startsOn: '2026-04-01',
+      endsOn: '2026-04-20',
+      createdByUserId: teacherUser.id,
+    });
+
+    const [assignedDateSession] = await db
+      .insert(attendanceSessions)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        schoolClassId: schoolClass.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        sectionsEnabled: true,
+        attendanceDate: '2026-04-10',
+        status: 'draft',
+      })
+      .returning({ id: attendanceSessions.id });
+    const [afterAssignmentSession] = await db
+      .insert(attendanceSessions)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        schoolClassId: schoolClass.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        sectionsEnabled: true,
+        attendanceDate: '2026-04-21',
+        status: 'draft',
+      })
+      .returning({ id: attendanceSessions.id });
+    const [unassignedSectionSession] = await db
+      .insert(attendanceSessions)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        schoolClassId: schoolClass.id,
+        sectionOfferingId: unassignedSectionOffering.id,
+        sectionsEnabled: true,
+        attendanceDate: '2026-04-10',
+        status: 'draft',
+      })
+      .returning({ id: attendanceSessions.id });
+    const [cancelledSession] = await db
+      .insert(attendanceSessions)
+      .values({
+        institutionId: institution.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        schoolClassId: schoolClass.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        sectionsEnabled: true,
+        attendanceDate: '2026-04-15',
+        status: 'draft',
+      })
+      .returning({ id: attendanceSessions.id });
+
+    await db.insert(attendanceRecords).values([
+      {
+        institutionId: institution.id,
+        attendanceSessionId: assignedDateSession.id,
+        studentPlacementId: assignedPlacement.id,
+        studentId: assignedStudent.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        status: 'present',
+        markedByUserId: teacherUser.id,
+      },
+      {
+        institutionId: institution.id,
+        attendanceSessionId: afterAssignmentSession.id,
+        studentPlacementId: assignedPlacement.id,
+        studentId: assignedStudent.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        status: 'absent',
+        markedByUserId: teacherUser.id,
+      },
+      {
+        institutionId: institution.id,
+        attendanceSessionId: unassignedSectionSession.id,
+        studentPlacementId: unassignedPlacement.id,
+        studentId: unassignedStudent.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: unassignedSectionOffering.id,
+        status: 'absent',
+        markedByUserId: teacherUser.id,
+      },
+      {
+        institutionId: institution.id,
+        attendanceSessionId: cancelledSession.id,
+        studentPlacementId: assignedPlacement.id,
+        studentId: assignedStudent.id,
+        classOfferingId: classOffering.id,
+        academicSessionId: academicSession.id,
+        sectionOfferingId: assignedSectionOffering.id,
+        status: 'absent',
+        markedByUserId: teacherUser.id,
+      },
+    ]);
+    const { eq } = await import('drizzle-orm');
+    await db
+      .update(attendanceSessions)
+      .set({ status: 'cancelled' })
+      .where(eq(attendanceSessions.id, cancelledSession.id));
+
+    const assignedOnlySummary = await attendanceRepository.getMonthlyReport!({
+      institutionId: institution.id,
+      userId: teacherUser.id,
+      academicSessionId: academicSession.id,
+      monthPrefix: '2026-04',
+      assignedClassOnly: true,
+    });
+    expect(assignedOnlySummary).toEqual([{ status: 'present', count: 1 }]);
+
+    const fullSchoolSummary = await attendanceRepository.getMonthlyReport!({
+      institutionId: institution.id,
+      userId: teacherUser.id,
+      academicSessionId: academicSession.id,
+      monthPrefix: '2026-04',
+      assignedClassOnly: false,
+    });
+    expect(new Map(fullSchoolSummary.map((row) => [row.status, row.count]))).toEqual(
+      new Map([
+        ['present', 1],
+        ['absent', 2],
+      ]),
+    );
   });
 });

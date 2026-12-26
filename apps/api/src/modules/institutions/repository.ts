@@ -470,15 +470,17 @@ export const institutionsRepository: InstitutionsRepository = {
             .set({ status: 'vacated', updatedAt: input.now })
             .where(eq(institutionOwnerSeats.id, heldSeat.id));
 
-          const remainingActiveSeats = seats.filter(
-            (seat) => seat.status === 'active' && seat.membershipId !== membership.id,
-          );
-          if (institution.status === 'active' && remainingActiveSeats.length === 0) {
-            nextInstitutionStatus = 'restricted';
-            await tx
-              .update(institutions)
-              .set({ status: 'restricted', updatedAt: input.now })
-              .where(eq(institutions.id, input.institutionId));
+          if (institution.status === 'active') {
+            const remainingActiveSeats = seats.filter(
+              (seat) => seat.id !== heldSeat.id && seat.status === 'active',
+            );
+            if (remainingActiveSeats.length === 0) {
+              nextInstitutionStatus = 'restricted';
+              await tx
+                .update(institutions)
+                .set({ status: 'restricted', updatedAt: input.now })
+                .where(eq(institutions.id, input.institutionId));
+            }
           }
         }
 

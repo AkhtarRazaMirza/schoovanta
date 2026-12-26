@@ -56,6 +56,7 @@ export type InvitationAcceptanceResult =
     };
 
 export interface AuthRepository {
+  hasPlatformOwnerRole?(userId: string): Promise<boolean>;
   findUserByEmail(email: string): Promise<
     | {
         id: string;

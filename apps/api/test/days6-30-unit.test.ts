@@ -48,28 +48,115 @@ function createAuthRepo(permissions: string[]): AuthRepository {
 }
 
 describe('Days 6-24 V1 API Routes & RBAC', () => {
-  it('enforces Platform Owner permission and MFA boundaries on suspend/restore', async () => {
+  it('serves the protected platform overview and requires a fresh MFA challenge to restore an institution', async () => {
     const authRepo = createAuthRepo([]);
+    const institutionId = '22222222-2222-4222-8222-222222222222';
+    const overview = {
+      totalSchools: 1,
+      activeSchools: 0,
+      onboardingSchools: 0,
+      restrictedSchools: 0,
+      suspendedSchools: 1,
+      totalStudents: 7,
+      institutions: [
+        {
+          id: institutionId,
+          name: 'School A',
+          slug: 'school-a',
+          status: 'suspended',
+          createdAt: new Date('2026-01-01T00:00:00Z'),
+          studentCount: 7,
+        },
+      ],
+    };
     const platformRepo: PlatformRepository = {
-      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
-      hasPlatformPermission: vi.fn(async (_uid, perm) => perm === 'platform.school.suspend'),
+      hasPlatformRole: vi.fn(async () => true),
+      hasPlatformPermission: vi.fn(
+        async (_userId, permission) => permission === 'platform.maintenance.read',
+      ),
+      getPlatformOverview: vi.fn(async () => overview),
       suspendInstitution: vi.fn(async () => 'suspended' as const),
       restoreInstitution: vi.fn(async () => ({ ok: true as const, status: 'active' as const })),
-      findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
-        status === 'active'
-          ? {
-              id: 'f1',
-              userId: 'user-1',
-              status: 'active' as const,
-              keyVersion: 'v1',
-              encryptedSecret: 'encrypted',
-              iv: 'iv',
-              authTag: 'tag',
-              lastVerifiedStep: 1,
-            }
-          : undefined,
-      ),
+      findUserEmail: vi.fn(async () => 'owner@platform.test'),
+      findTotpFactorByStatus: vi.fn(async () => ({
+        id: 'f1',
+        userId: 'user-1',
+        status: 'active' as const,
+        keyVersion: 'v1',
+        encryptedSecret: 'ciphertext',
+        iv: 'iv',
+        authTag: 'tag',
+        lastVerifiedStep: 1,
+      })),
+      createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
+      activatePendingTotpFactor: vi.fn(async () => true),
+      createActionMfaChallenge: vi.fn(async () => ({
+        challengeId: '33333333-3333-4333-8333-333333333333',
+      })),
+      consumeMfaChallenge: vi.fn(async () => true),
+      consumeBackupCode: vi.fn(async () => true),
+      regenerateBackupCodes: vi.fn(async () => ({ ok: true as const, notificationId: 'n1' })),
+      resetTotpForManualRecovery: vi.fn(async () => undefined),
+      listSecurityNotifications: vi.fn(async () => []),
+      requestManualNotificationRetry: vi.fn(async () => 'scheduled' as const),
+      reconcileOutboxDeliveryUnknown: vi.fn(async () => true),
+    };
+    const app = express();
+    app.use(express.json());
+    app.use('/platform', createPlatformRouter(platformRepo, authRepo));
+    const token = signAccessToken('user-1', 'sess-1');
+
+    const overviewResponse = await request(app)
+      .get('/platform/overview')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(overviewResponse.status).toBe(200);
+    expect(overviewResponse.body.data.totalStudents).toBe(7);
+    expect(platformRepo.getPlatformOverview).toHaveBeenCalledOnce();
+
+    const restoreWithoutChallenge = await request(app)
+      .post(`/platform/institutions/${institutionId}/restore`)
+      .set('Cookie', `schoovanta_access=${token}`)
+      .send({ reason: 'Incident investigation completed.' });
+    expect(restoreWithoutChallenge.status).toBe(403);
+    expect(restoreWithoutChallenge.body.error.code).toBe('FRESH_MFA_REQUIRED');
+    expect(platformRepo.restoreInstitution).not.toHaveBeenCalled();
+
+    const restoreWithChallenge = await request(app)
+      .post(`/platform/institutions/${institutionId}/restore`)
+      .set('Cookie', `schoovanta_access=${token}`)
+      .send({
+        challengeId: '33333333-3333-4333-8333-333333333333',
+        reason: 'Incident investigation completed.',
+      });
+    expect(restoreWithChallenge.status).toBe(200);
+    expect(platformRepo.consumeMfaChallenge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'platform.institution.restore',
+        institutionId,
+        userId: 'user-1',
+      }),
+    );
+    expect(platformRepo.restoreInstitution).toHaveBeenCalledOnce();
+  });
+
+  it('enforces Platform Owner authorization and MFA on suspend/restore', async () => {
+    const authRepo = createAuthRepo([]);
+    const platformRepo: PlatformRepository = {
+      hasPlatformRole: vi.fn(async () => false),
+      hasPlatformPermission: vi.fn(async () => false),
+      suspendInstitution: vi.fn(async () => 'suspended' as const),
+      restoreInstitution: vi.fn(async () => ({ ok: true as const, status: 'active' as const })),
+      findUserEmail: vi.fn(async () => 'owner@platform.test'),
+      findTotpFactorByStatus: vi.fn(async () => ({
+        id: 'f1',
+        userId: 'user-1',
+        status: 'active' as const,
+        keyVersion: 'v1',
+        encryptedSecret: 'ciphertext',
+        iv: 'iv',
+        authTag: 'tag',
+        lastVerifiedStep: 1,
+      })),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => undefined),
@@ -91,7 +178,7 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
       .post('/platform/institutions/22222222-2222-4222-8222-222222222222/suspend')
       .set('Cookie', `schoovanta_access=${token}`)
       .send({ reason: 'Suspected credential compromise' });
-    expect(suspendRes.status).toBe(200);
+    expect(suspendRes.status).toBe(403);
 
     const restoreDenied = await request(app)
       .post('/platform/institutions/22222222-2222-4222-8222-222222222222/restore')
@@ -100,10 +187,8 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
         challengeId: '11111111-1111-4111-8111-111111111111',
         reason: 'Incident cleared',
       });
-    expect(restoreDenied.status).toBe(200);
-    expect(platformRepo.restoreInstitution).toHaveBeenCalledWith(
-      expect.objectContaining({ institutionId: '22222222-2222-4222-8222-222222222222' }),
-    );
+    expect(restoreDenied.status).toBe(403);
+    expect(restoreDenied.body.error.code).toBe('PLATFORM_OWNER_REQUIRED');
   });
 
   it('enforces institution.update on PATCH /school/settings and membership.invite on POST /people/invitations', async () => {
@@ -164,7 +249,7 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
       'fee_charge.post',
       'payment.record',
       'fee_ledger.read',
-      'attendance.read',
+      'report.attendance.read',
     ]);
 
     const importsRepo: ImportsRepository = {
@@ -246,6 +331,27 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     expect(feeSummary.status).toBe(200);
     expect(feeSummary.body.data.outstandingPaise).toBe(3000);
 
+    const limitedFeeApp = express();
+    limitedFeeApp.use(express.json());
+    limitedFeeApp.use(
+      '/fees',
+      createFeesRouter(feesRepo, createAuthRepo(['fee_ledger.read.limited'])),
+    );
+    const principalFeeSummary = await request(limitedFeeApp)
+      .get('/fees/summary')
+      .set('Cookie', `schoovanta_access=${token}`)
+      .set('x-institution-slug', 'school-a');
+    expect(principalFeeSummary.status).toBe(200);
+
+    const noFeeAccessApp = express();
+    noFeeAccessApp.use(express.json());
+    noFeeAccessApp.use('/fees', createFeesRouter(feesRepo, createAuthRepo([])));
+    const teacherFeeSummary = await request(noFeeAccessApp)
+      .get('/fees/summary')
+      .set('Cookie', `schoovanta_access=${token}`)
+      .set('x-institution-slug', 'school-a');
+    expect(teacherFeeSummary.status).toBe(403);
+
     const attReport = await request(app)
       .get(
         '/attendance/reports/monthly?academicSessionId=55555555-5555-4555-8555-555555555555&month=2026-12',
@@ -254,28 +360,72 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
       .set('x-institution-slug', 'school-a');
     expect(attReport.status).toBe(200);
     expect(attReport.body.data.summary).toEqual([{ status: 'present', count: 12 }]);
+    expect(attendanceRepo.getMonthlyReport).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', assignedClassOnly: false }),
+    );
+
+    const teacherReportRepo = {
+      getMonthlyReport: vi.fn(async () => [{ status: 'present', count: 4 }]),
+    } as unknown as AttendanceRepository;
+    const teacherReportApp = express();
+    teacherReportApp.use(express.json());
+    teacherReportApp.use(
+      '/attendance',
+      createAttendanceRouter(
+        teacherReportRepo,
+        createAuthRepo(['report.attendance.read.assigned_class']),
+      ),
+    );
+    const teacherReport = await request(teacherReportApp)
+      .get(
+        '/attendance/reports/monthly?academicSessionId=55555555-5555-4555-8555-555555555555&month=2026-12',
+      )
+      .set('Cookie', `schoovanta_access=${token}`)
+      .set('x-institution-slug', 'school-a');
+    expect(teacherReport.status).toBe(200);
+    expect(teacherReportRepo.getMonthlyReport).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', assignedClassOnly: true }),
+    );
+
+    const accountantReportApp = express();
+    accountantReportApp.use(express.json());
+    accountantReportApp.use(
+      '/attendance',
+      createAttendanceRouter(teacherReportRepo, createAuthRepo(['attendance.read.limited'])),
+    );
+    const accountantReport = await request(accountantReportApp)
+      .get(
+        '/attendance/reports/monthly?academicSessionId=55555555-5555-4555-8555-555555555555&month=2026-12',
+      )
+      .set('Cookie', `schoovanta_access=${token}`)
+      .set('x-institution-slug', 'school-a');
+    expect(accountantReport.status).toBe(403);
   });
 
-  it('enforces Day 6 route-level authorization for support grants and migration governance', async () => {
+  it('enforces Platform Owner route authorization, support grants, and migration governance', async () => {
     const authRepo = createAuthRepo([]);
-    const adminRepo: PlatformRepository = {
+    const platformOwnerRepo: PlatformRepository = {
       hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
-      hasPlatformPermission: vi.fn(async () => true),
-      findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
-        status === 'active'
-          ? {
-              id: 'f1',
-              userId: 'user-1',
-              status: 'active' as const,
-              keyVersion: 'v1',
-              encryptedSecret: 'encrypted',
-              iv: 'iv',
-              authTag: 'tag',
-              lastVerifiedStep: 1,
-            }
-          : undefined,
+      hasPlatformPermission: vi.fn(async (_uid, permission) =>
+        [
+          'platform.school.suspend',
+          'platform.support.revoke',
+          'platform.support.history.read',
+          'platform.audit.read',
+          'platform.migration.execute_approved',
+        ].includes(permission),
       ),
+      findUserEmail: vi.fn(async () => 'owner@platform.test'),
+      findTotpFactorByStatus: vi.fn(async () => ({
+        id: 'f1',
+        userId: 'user-1',
+        status: 'active' as const,
+        keyVersion: 'v1',
+        encryptedSecret: 'ciphertext',
+        iv: 'iv',
+        authTag: 'tag',
+        lastVerifiedStep: 1,
+      })),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => undefined),
@@ -286,19 +436,44 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
       listSecurityNotifications: vi.fn(async () => []),
       requestManualNotificationRetry: vi.fn(async () => 'scheduled' as const),
       reconcileOutboxDeliveryUnknown: vi.fn(async () => true),
+      revokeSupportAccessGrant: vi.fn(async () => true),
+      listSupportAccessHistory: vi.fn(async () => []),
+      listPlatformAuditEvents: vi.fn(async () => []),
       executeProductionMigration: vi.fn(async () => ({
         ok: false as const,
         reason: 'self_approval_forbidden' as const,
       })),
     };
 
-    const adminApp = express();
-    adminApp.use(express.json());
-    adminApp.use('/platform', createPlatformRouter(adminRepo, authRepo));
+    const platformOwnerApp = express();
+    platformOwnerApp.use(express.json());
+    platformOwnerApp.use('/platform', createPlatformRouter(platformOwnerRepo, authRepo));
     const token = signAccessToken('user-1', 'sess-1');
 
+    const supportHistory = await request(platformOwnerApp)
+      .get('/platform/support-grants/history?page=2&pageSize=25')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(supportHistory.status).toBe(200);
+    expect(platformOwnerRepo.listSupportAccessHistory).toHaveBeenCalledWith(25, 25);
+
+    const ownerAudit = await request(platformOwnerApp)
+      .get('/platform/audit?page=1&pageSize=10')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(ownerAudit.status).toBe(200);
+    expect(platformOwnerRepo.listPlatformAuditEvents).toHaveBeenCalledWith(10, 0, false);
+
+    const revokeAsOwner = await request(platformOwnerApp)
+      .post('/platform/support-grants/44444444-4444-4444-8444-444444444444/revoke')
+      .set('Cookie', `schoovanta_access=${token}`)
+      .send({
+        reason: 'Support case closed; revoke temporary access.',
+        challengeId: '11111111-1111-4111-8111-111111111111',
+      });
+    expect(revokeAsOwner.status).toBe(200);
+    expect(platformOwnerRepo.revokeSupportAccessGrant).toHaveBeenCalled();
+
     // Self-approval on migration execution is forbidden (403)
-    const selfMigExec = await request(adminApp)
+    const selfMigExec = await request(platformOwnerApp)
       .post('/platform/migrations/execute')
       .set('Cookie', `schoovanta_access=${token}`)
       .send({
@@ -308,10 +483,42 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
       });
     expect(selfMigExec.status).toBe(403);
 
-    // Platform Owner checks: missing fresh MFA -> 403; >120m support grant -> 400; valid -> 201/200
+    const unenrolledOwnerRepo: PlatformRepository = {
+      ...platformOwnerRepo,
+      findTotpFactorByStatus: vi.fn(async () => undefined),
+    };
+    const unenrolledOwnerApp = express();
+    unenrolledOwnerApp.use(express.json());
+    unenrolledOwnerApp.use('/platform', createPlatformRouter(unenrolledOwnerRepo, authRepo));
+    const unenrolledSuspend = await request(unenrolledOwnerApp)
+      .post('/platform/institutions/22222222-2222-4222-8222-222222222222/suspend')
+      .set('Cookie', `schoovanta_access=${token}`)
+      .send({ reason: 'Contain suspected account compromise.' });
+    expect(unenrolledSuspend.status).toBe(403);
+    expect(unenrolledSuspend.body.error.code).toBe('TOTP_NOT_ENROLLED');
+
+    const permissionCheckUnavailableRepo = {
+      ...platformOwnerRepo,
+      hasPlatformPermission: undefined,
+    } as unknown as PlatformRepository;
+    const permissionCheckUnavailableApp = express();
+    permissionCheckUnavailableApp.use(express.json());
+    permissionCheckUnavailableApp.use(
+      '/platform',
+      createPlatformRouter(permissionCheckUnavailableRepo, authRepo),
+    );
+    const permissionCheckUnavailable = await request(permissionCheckUnavailableApp)
+      .post('/platform/institutions/22222222-2222-4222-8222-222222222222/suspend')
+      .set('Cookie', `schoovanta_access=${token}`)
+      .send({ reason: 'Contain suspected account compromise.' });
+    expect(permissionCheckUnavailable.status).toBe(503);
+    expect(permissionCheckUnavailable.body.error.code).toBe('PLATFORM_AUTHORIZATION_UNAVAILABLE');
+
+    // Platform Owner checks: support grant duration limit -> 400; audit remains accessible.
     const ownerRepo: PlatformRepository = {
-      ...adminRepo,
+      ...platformOwnerRepo,
       hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
+      hasPlatformPermission: vi.fn(async () => true),
       approveSupportAccessGrant: vi.fn(async () => ({
         ok: true as const,
         startsAt: new Date(),
@@ -322,11 +529,11 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     ownerApp.use(express.json());
     ownerApp.use('/platform', createPlatformRouter(ownerRepo, authRepo));
 
-    const missingMfa = await request(ownerApp)
-      .post('/platform/support-grants/44444444-4444-4444-8444-444444444444/approve')
-      .set('Cookie', `schoovanta_access=${token}`)
-      .send({ durationMinutes: 60 });
-    expect(missingMfa.status).toBe(403);
+    const ownerAuditWithSensitiveDetails = await request(ownerApp)
+      .get('/platform/audit')
+      .set('Cookie', `schoovanta_access=${token}`);
+    expect(ownerAuditWithSensitiveDetails.status).toBe(200);
+    expect(ownerRepo.listPlatformAuditEvents).toHaveBeenCalledWith(50, 0, true);
 
     const over120m = await request(ownerApp)
       .post('/platform/support-grants/44444444-4444-4444-8444-444444444444/approve')

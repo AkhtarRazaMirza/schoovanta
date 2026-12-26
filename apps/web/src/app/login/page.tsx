@@ -23,6 +23,7 @@ type LoginResponse = {
   data?: {
     user: { id: string; email: string; fullName: string };
     institution: { id: string; name: string; slug: string; roles: string[] } | null;
+    isPlatformOwner?: boolean;
   };
   error?: { message?: string };
 };
@@ -98,6 +99,23 @@ export default function HomePage() {
       const result = (await response.json()) as LoginResponse;
       if (!response.ok || !result.data) {
         setError(result.error?.message ?? 'Unable to sign in. Please try again.');
+        return;
+      }
+
+      if (result.data.isPlatformOwner) {
+        const mfaStatusResponse = await apiFetch(`${API_URL}/api/v1/platform/mfa/totp/status`, {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const mfaStatus = (await mfaStatusResponse.json()) as {
+          data?: { enrolled: boolean };
+          error?: { message?: string };
+        };
+        if (!mfaStatusResponse.ok || !mfaStatus.data) {
+          setError(mfaStatus.error?.message ?? 'Unable to verify Platform Owner security status.');
+          return;
+        }
+        router.push(mfaStatus.data.enrolled ? '/platform' : '/platform/setup');
         return;
       }
 

@@ -24,6 +24,12 @@ type ApiResult<T> = { data?: T; error?: { message?: string } };
 type Session = { id: string; name: string; startsOn: string; endsOn: string; status: string };
 type Category = { id: string; code: string; name: string; isActive: boolean };
 type PaymentMethod = { id: string; code: string; name: string; isActive: boolean };
+type FeePaymentItem = {
+  id: string;
+  paymentMethodName: string | null;
+  amountPaise: number;
+  paidOn: string;
+};
 type FeeRecord = {
   id: string;
   studentId: string;
@@ -31,8 +37,10 @@ type FeeRecord = {
   title: string;
   amountPaise: number;
   paidAmountPaise: number;
+  remainingBalancePaise?: number;
   dueDate: string | null;
   status: string;
+  payments?: FeePaymentItem[];
 };
 type CollectionSummary = {
   totalChargedPaise: number;
@@ -181,10 +189,13 @@ export default function FeesPage() {
         if (activeSession) setSessionId(activeSession.id);
 
         const canReadPlans = permissions.includes('fee_plan.read');
-        const canReadLedger = permissions.includes('fee_ledger.read');
+        const canReadLedger =
+          permissions.includes('fee_ledger.read') ||
+          permissions.includes('fee_ledger.read.limited');
         const canReadStudents =
-          permissions.includes('student.read.school') ||
-          permissions.includes('student.read.financial');
+          canReadLedger ||
+          permissions.includes('fee_charge.post') ||
+          permissions.includes('payment.record');
 
         const [categoryData, methodData, summaryData, studentData] = await Promise.all([
           canReadPlans
@@ -202,10 +213,7 @@ export default function FeesPage() {
               )
             : Promise.resolve(undefined),
           canReadStudents
-            ? api<Student[]>(
-                `people/students?page=1&pageSize=100${activeSession ? `&academicSessionId=${activeSession.id}` : ''}`,
-                workspaceSlug,
-              )
+            ? api<Student[]>('fees/students', workspaceSlug)
             : Promise.resolve([] as Student[]),
         ]);
 
@@ -323,11 +331,19 @@ export default function FeesPage() {
     if (!sessionId || !chargeForm.studentId || !chargeForm.feeCategoryId || !chargeForm.amount) {
       return;
     }
+    const amountPaise = Math.round(Number(chargeForm.amount) * 100);
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Post a fee charge of ${formatInr(amountPaise, workspace?.institution.currency)} (${chargeForm.title.trim()})?`,
+      )
+    ) {
+      return;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      const amountPaise = Math.round(Number(chargeForm.amount) * 100);
       const created = await api<FeeRecord>('fees/charges', slug, {
         method: 'POST',
         body: JSON.stringify({
@@ -383,11 +399,19 @@ export default function FeesPage() {
     ) {
       return;
     }
+    const amountPaise = Math.round(Number(paymentForm.amount) * 100);
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Confirm that the school has received ${formatInr(amountPaise, workspace?.institution.currency)} on ${paymentForm.paidOn} and record this payment?`,
+      )
+    ) {
+      return;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
     try {
-      const amountPaise = Math.round(Number(paymentForm.amount) * 100);
       const result = await api<{
         paymentId: string;
         newStatus: string;
@@ -451,9 +475,9 @@ export default function FeesPage() {
   const canManageSetup = permissions.includes('fee_plan.manage');
   const canPostCharge = permissions.includes('fee_charge.post');
   const canRecordPayment = permissions.includes('payment.record');
-  const canReadLedger = permissions.includes('fee_ledger.read');
-  const canReadStudents =
-    permissions.includes('student.read.school') || permissions.includes('student.read.financial');
+  const canReadLedger =
+    permissions.includes('fee_ledger.read') || permissions.includes('fee_ledger.read.limited');
+  const canReadStudents = canReadLedger || canPostCharge || canRecordPayment;
 
   return (
     <main className="dashboard-page">
@@ -763,7 +787,9 @@ export default function FeesPage() {
                   <p className="fee-muted">Loading student fee history…</p>
                 ) : studentFees.length ? (
                   studentFees.map((record) => {
-                    const remainingPaise = Math.max(0, record.amountPaise - record.paidAmountPaise);
+                    const remainingPaise =
+                      record.remainingBalancePaise ??
+                      Math.max(0, record.amountPaise - record.paidAmountPaise);
                     return (
                       <div className="fee-item-row" key={record.id}>
                         <span>
@@ -773,6 +799,17 @@ export default function FeesPage() {
                             {record.dueDate ? `Due ${record.dueDate}` : 'No due date'} · Paid{' '}
                             {formatInr(record.paidAmountPaise, currency)}
                           </small>
+                          {record.payments && record.payments.length > 0 ? (
+                            <small>
+                              Payments:{' '}
+                              {record.payments
+                                .map(
+                                  (p) =>
+                                    `${formatInr(p.amountPaise, currency)} (${p.paymentMethodName ?? 'Method'} on ${p.paidOn})`,
+                                )
+                                .join(' · ')}
+                            </small>
+                          ) : null}
                         </span>
                         <span>
                           <strong>{formatInr(record.amountPaise, currency)}</strong>
@@ -837,11 +874,13 @@ export default function FeesPage() {
                     required
                   >
                     <option value="">Select method</option>
-                    {paymentMethods.map((method) => (
-                      <option key={method.id} value={method.id}>
-                        {method.name}
-                      </option>
-                    ))}
+                    {paymentMethods
+                      .filter((method) => method.isActive)
+                      .map((method) => (
+                        <option key={method.id} value={method.id}>
+                          {method.name}
+                        </option>
+                      ))}
                   </select>
                 </label>
                 <label>

@@ -36,6 +36,20 @@ export const authRepository: AuthRepository = {
     return user;
   },
 
+  async hasPlatformOwnerRole(userId) {
+    const [assignment] = await db
+      .select({ id: platformRoleAssignments.id })
+      .from(platformRoleAssignments)
+      .where(
+        and(
+          eq(platformRoleAssignments.userId, userId),
+          eq(platformRoleAssignments.role, 'platform_owner'),
+        ),
+      )
+      .limit(1);
+    return Boolean(assignment);
+  },
+
   async findInstitutionContext(
     userId,
     institutionSlug,
