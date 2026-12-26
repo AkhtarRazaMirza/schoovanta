@@ -48,15 +48,28 @@ function createAuthRepo(permissions: string[]): AuthRepository {
 }
 
 describe('Days 6-24 V1 API Routes & RBAC', () => {
-  it('enforces Platform Admin vs Platform Owner permissions on suspend/restore', async () => {
+  it('enforces Platform Owner permission and MFA boundaries on suspend/restore', async () => {
     const authRepo = createAuthRepo([]);
     const platformRepo: PlatformRepository = {
-      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_administrator'),
+      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
       hasPlatformPermission: vi.fn(async (_uid, perm) => perm === 'platform.school.suspend'),
       suspendInstitution: vi.fn(async () => 'suspended' as const),
       restoreInstitution: vi.fn(async () => ({ ok: true as const, status: 'active' as const })),
       findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async () => undefined),
+      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
+        status === 'active'
+          ? {
+              id: 'f1',
+              userId: 'user-1',
+              status: 'active' as const,
+              keyVersion: 'v1',
+              encryptedSecret: 'encrypted',
+              iv: 'iv',
+              authTag: 'tag',
+              lastVerifiedStep: 1,
+            }
+          : undefined,
+      ),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => undefined),
@@ -87,8 +100,10 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
         challengeId: '11111111-1111-4111-8111-111111111111',
         reason: 'Incident cleared',
       });
-    expect(restoreDenied.status).toBe(403);
-    expect(restoreDenied.body.error.code).toBe('PLATFORM_OWNER_REQUIRED');
+    expect(restoreDenied.status).toBe(200);
+    expect(platformRepo.restoreInstitution).toHaveBeenCalledWith(
+      expect.objectContaining({ institutionId: '22222222-2222-4222-8222-222222222222' }),
+    );
   });
 
   it('enforces institution.update on PATCH /school/settings and membership.invite on POST /people/invitations', async () => {
@@ -241,13 +256,26 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     expect(attReport.body.data.summary).toEqual([{ status: 'present', count: 12 }]);
   });
 
-  it('enforces Day 6 route-level authorization and negative checks for platform admin creation, support grants, and migration governance', async () => {
+  it('enforces Day 6 route-level authorization for support grants and migration governance', async () => {
     const authRepo = createAuthRepo([]);
     const adminRepo: PlatformRepository = {
-      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_administrator'),
+      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
       hasPlatformPermission: vi.fn(async () => true),
       findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async () => undefined),
+      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
+        status === 'active'
+          ? {
+              id: 'f1',
+              userId: 'user-1',
+              status: 'active' as const,
+              keyVersion: 'v1',
+              encryptedSecret: 'encrypted',
+              iv: 'iv',
+              authTag: 'tag',
+              lastVerifiedStep: 1,
+            }
+          : undefined,
+      ),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => undefined),
@@ -269,18 +297,6 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     adminApp.use('/platform', createPlatformRouter(adminRepo, authRepo));
     const token = signAccessToken('user-1', 'sess-1');
 
-    // Platform Admin cannot create another Platform Admin (Owner-only)
-    const adminCreateDenied = await request(adminApp)
-      .post('/platform/administrators')
-      .set('Cookie', `schoovanta_access=${token}`)
-      .send({
-        email: 'newadmin@test.local',
-        fullName: 'New Admin',
-        confirm: true,
-        challengeId: '11111111-1111-4111-8111-111111111111',
-      });
-    expect(adminCreateDenied.status).toBe(403);
-
     // Self-approval on migration execution is forbidden (403)
     const selfMigExec = await request(adminApp)
       .post('/platform/migrations/execute')
@@ -296,11 +312,6 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     const ownerRepo: PlatformRepository = {
       ...adminRepo,
       hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_owner'),
-      createPlatformAdministrator: vi.fn(async () => ({
-        ok: true as const,
-        userId: '33333333-3333-4333-8333-333333333333',
-        notifiedAdminCount: 2,
-      })),
       approveSupportAccessGrant: vi.fn(async () => ({
         ok: true as const,
         startsAt: new Date(),
@@ -312,9 +323,9 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
     ownerApp.use('/platform', createPlatformRouter(ownerRepo, authRepo));
 
     const missingMfa = await request(ownerApp)
-      .post('/platform/administrators')
+      .post('/platform/support-grants/44444444-4444-4444-8444-444444444444/approve')
       .set('Cookie', `schoovanta_access=${token}`)
-      .send({ email: 'newadmin@test.local', fullName: 'New Admin', confirm: true });
+      .send({ durationMinutes: 60 });
     expect(missingMfa.status).toBe(403);
 
     const over120m = await request(ownerApp)
@@ -325,16 +336,5 @@ describe('Days 6-24 V1 API Routes & RBAC', () => {
         challengeId: '11111111-1111-4111-8111-111111111111',
       });
     expect(over120m.status).toBe(400);
-
-    const okAdmin = await request(ownerApp)
-      .post('/platform/administrators')
-      .set('Cookie', `schoovanta_access=${token}`)
-      .send({
-        email: 'newadmin@test.local',
-        fullName: 'New Admin',
-        confirm: true,
-        challengeId: '11111111-1111-4111-8111-111111111111',
-      });
-    expect(okAdmin.status).toBe(201);
   });
 });
