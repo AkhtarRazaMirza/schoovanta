@@ -27,15 +27,15 @@ Some modules and screens may be intentionally unavailable or restricted in the c
 
 ## Technology
 
-| Layer      | Technology                       |
-| ---------- | -------------------------------- |
-| Web        | Next.js 16, React 19, TypeScript |
+| Layer      | Technology                         |
+| ---------- | ---------------------------------- |
+| Web        | Next.js 16, React 19, TypeScript   |
 | API        | Node.js 24+, Express 5, TypeScript |
-| Database   | PostgreSQL 17, Drizzle ORM       |
-| Validation | Zod                              |
-| Workspace  | pnpm workspaces, Turborepo       |
-| Quality    | ESLint, Prettier, Vitest         |
-| CI         | GitHub Actions                   |
+| Database   | PostgreSQL 17, Drizzle ORM         |
+| Validation | Zod                                |
+| Workspace  | pnpm workspaces, Turborepo         |
+| Quality    | ESLint, Prettier, Vitest           |
+| CI         | GitHub Actions                     |
 
 The repository is organized as a pnpm monorepo:
 
