@@ -1,11 +1,10 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { sendError, sendSuccess } from '../../http/responses.js';
 import { authRepository } from '../auth/repository.js';
-import { hashPassword } from '../auth/password.js';
 import type { AuthRepository } from '../auth/types.js';
 import { createRequireSession, type AuthenticatedRequest } from '../auth/middleware.js';
 import {
@@ -94,6 +93,56 @@ export function createProgressiveMfaAccountGuard(
   };
 }
 
+export function createRequirePlatformAccount(repository: PlatformRepository) {
+  return async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      const auth = (request as AuthenticatedRequest).auth;
+      if (!auth) {
+        sendError(response, 401, 'AUTHENTICATION_REQUIRED', 'Sign in to continue.');
+        return;
+      }
+      const isOwner = await repository.hasPlatformRole(auth.user.id, 'platform_owner');
+      if (!isOwner) {
+        sendError(
+          response,
+          403,
+          'PLATFORM_OWNER_REQUIRED',
+          'A Platform Owner account is required.',
+        );
+        return;
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function createRequirePlatformMfa(repository: PlatformRepository) {
+  return async (request: Request, response: Response, next: NextFunction) => {
+    try {
+      const auth = (request as AuthenticatedRequest).auth;
+      if (!auth) {
+        sendError(response, 401, 'AUTHENTICATION_REQUIRED', 'Sign in to continue.');
+        return;
+      }
+      const activeFactor = await repository.findTotpFactorByStatus(auth.user.id, 'active');
+      if (!activeFactor) {
+        sendError(
+          response,
+          403,
+          'TOTP_NOT_ENROLLED',
+          'Enroll an authenticator-app TOTP factor before using platform privileges.',
+        );
+        return;
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
 export function createRequirePlatformPermission(
   repository: PlatformRepository,
   permissionCode: string,
@@ -105,15 +154,32 @@ export function createRequirePlatformPermission(
         sendError(response, 401, 'AUTHENTICATION_REQUIRED', 'Sign in to continue.');
         return;
       }
-      const allowed = repository.hasPlatformPermission
-        ? await repository.hasPlatformPermission(auth.user.id, permissionCode)
-        : await repository.hasPlatformRole(auth.user.id, 'platform_owner');
+      if (!repository.hasPlatformPermission) {
+        sendError(
+          response,
+          503,
+          'PLATFORM_AUTHORIZATION_UNAVAILABLE',
+          'Platform permission checks are unavailable.',
+        );
+        return;
+      }
+      const allowed = await repository.hasPlatformPermission(auth.user.id, permissionCode);
       if (!allowed) {
         sendError(
           response,
           403,
           'PLATFORM_PERMISSION_DENIED',
           'You do not have permission to perform this platform action.',
+        );
+        return;
+      }
+      const activeFactor = await repository.findTotpFactorByStatus(auth.user.id, 'active');
+      if (!activeFactor) {
+        sendError(
+          response,
+          403,
+          'TOTP_NOT_ENROLLED',
+          'Enroll an authenticator-app TOTP factor before using platform privileges.',
         );
         return;
       }
@@ -139,6 +205,16 @@ export function createRequirePlatformOwner(repository: PlatformRepository) {
           403,
           'PLATFORM_OWNER_REQUIRED',
           'Only the Platform Owner may perform this action.',
+        );
+        return;
+      }
+      const activeFactor = await repository.findTotpFactorByStatus(auth.user.id, 'active');
+      if (!activeFactor) {
+        sendError(
+          response,
+          403,
+          'TOTP_NOT_ENROLLED',
+          'Enroll an authenticator-app TOTP factor before using platform privileges.',
         );
         return;
       }
@@ -222,13 +298,57 @@ export function createPlatformRouter(
   });
   const mfaAccountGuard = createProgressiveMfaAccountGuard(store);
 
-  const requireSession = createRequireSession(authRepo);
+  // Platform privileges must always use a real authenticated account; the school
+  // development-preview identity must never satisfy platform authorization.
+  const requireSession = createRequireSession(authRepo, { allowDevelopmentPreview: false });
   const requirePlatformOwner = createRequirePlatformOwner(repository);
+  const requirePlatformAccount = createRequirePlatformAccount(repository);
+  const requirePlatformMfa = createRequirePlatformMfa(repository);
+
+  router.get(
+    '/overview',
+    requireSession,
+    createRequirePlatformPermission(repository, 'platform.maintenance.read'),
+    async (_request, response, next) => {
+      try {
+        if (!repository.getPlatformOverview) {
+          sendError(
+            response,
+            503,
+            'PLATFORM_OVERVIEW_UNAVAILABLE',
+            'Platform overview is unavailable.',
+          );
+          return;
+        }
+        sendSuccess(response, await repository.getPlatformOverview());
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/mfa/totp/status',
+    requireSession,
+    requirePlatformAccount,
+    async (request, response, next) => {
+      try {
+        const auth = (request as AuthenticatedRequest).auth!;
+        const [active, pending] = await Promise.all([
+          repository.findTotpFactorByStatus(auth.user.id, 'active'),
+          repository.findTotpFactorByStatus(auth.user.id, 'pending'),
+        ]);
+        sendSuccess(response, { enrolled: Boolean(active), enrollmentPending: Boolean(pending) });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.post(
     '/mfa/totp/enroll',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformAccount,
     async (request, response, next) => {
       try {
         const auth = (request as AuthenticatedRequest).auth!;
@@ -259,7 +379,7 @@ export function createPlatformRouter(
   router.post(
     '/mfa/totp/verify',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformAccount,
     mfaIpLimiter.middleware,
     async (request, response, next) => {
       try {
@@ -335,7 +455,7 @@ export function createPlatformRouter(
   router.post(
     '/mfa/challenges',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformAccount,
     mfaIpLimiter.middleware,
     async (request, response, next) => {
       try {
@@ -412,7 +532,7 @@ export function createPlatformRouter(
   router.post(
     '/mfa/backup-codes/regenerate',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformAccount,
     mfaIpLimiter.middleware,
     async (request, response, next) => {
       try {
@@ -494,7 +614,8 @@ export function createPlatformRouter(
   router.get(
     '/notifications',
     requireSession,
-    requirePlatformOwner,
+    requirePlatformAccount,
+    requirePlatformMfa,
     async (request, response, next) => {
       try {
         const auth = (request as AuthenticatedRequest).auth!;
@@ -701,61 +822,91 @@ export function createPlatformRouter(
     },
   );
 
-  router.post(
-    '/administrators',
+  router.get(
+    '/support-grants/history',
     requireSession,
-    requirePlatformOwner,
-    createRequireFreshMfaChallenge(repository, 'platform.administrator.create', () => null),
+    createRequirePlatformPermission(repository, 'platform.support.history.read'),
     async (request, response, next) => {
-      const schema = z
+      const parsedPagination = z
         .object({
-          email: z.string().trim().email().max(255),
-          fullName: z.string().trim().min(2).max(160),
-          temporaryPassword: z.string().min(12).max(128).optional(),
-          confirm: z.literal(true),
-          challengeId: z.string().uuid().optional(),
+          page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+          pageSize: z.coerce.number().int().min(1).max(100).default(50),
         })
-        .strict();
-      const parsed = schema.safeParse(request.body);
-      if (!parsed.success) {
+        .safeParse(request.query);
+      if (!parsedPagination.success) {
         sendError(
           response,
           400,
           'VALIDATION_ERROR',
-          'Provide valid email, fullName, and explicit confirmation.',
+          'page must be positive and pageSize must be from 1 to 100.',
         );
         return;
       }
-      if (!repository.createPlatformAdministrator) {
-        sendError(response, 503, 'PLATFORM_UNAVAILABLE', 'Administrator creation unavailable.');
-        return;
-      }
-      const auth = (request as AuthenticatedRequest).auth!;
-      try {
-        const passwordHash = await hashPassword(
-          parsed.data.temporaryPassword ?? randomBytes(24).toString('hex'),
-        );
-        const res = await repository.createPlatformAdministrator({
-          actorUserId: auth.user.id,
-          email: parsed.data.email,
-          fullName: parsed.data.fullName,
-          passwordHash,
-          now: new Date(),
-        });
-        if (!res.ok) {
-          sendError(
-            response,
-            409,
-            res.reason === 'owner_protected' ? 'OWNER_PROTECTED' : 'ALREADY_PLATFORM_ADMIN',
-            'Cannot assign platform administrator role to this user.',
-          );
-          return;
-        }
-        sendSuccess(
+      const { page, pageSize } = parsedPagination.data;
+      const offset = (page - 1) * pageSize;
+      if (!repository.listSupportAccessHistory) {
+        sendError(
           response,
-          { userId: res.userId, notifiedAdminCount: res.notifiedAdminCount },
-          201,
+          503,
+          'SUPPORT_HISTORY_UNAVAILABLE',
+          'Support-access history is unavailable.',
         );
+        return;
+      }
+      try {
+        const grants = await repository.listSupportAccessHistory(pageSize, offset);
+        sendSuccess(response, { grants, page, pageSize });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/audit',
+    requireSession,
+    createRequirePlatformPermission(repository, 'platform.audit.read'),
+    async (request, response, next) => {
+      const parsedPagination = z
+        .object({
+          page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+          pageSize: z.coerce.number().int().min(1).max(100).default(50),
+        })
+        .safeParse(request.query);
+      if (!parsedPagination.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'page must be positive and pageSize must be from 1 to 100.',
+        );
+        return;
+      }
+      const { page, pageSize } = parsedPagination.data;
+      const offset = (page - 1) * pageSize;
+      if (!repository.listPlatformAuditEvents) {
+        sendError(
+          response,
+          503,
+          'PLATFORM_AUDIT_UNAVAILABLE',
+          'Platform audit history is unavailable.',
+        );
+        return;
+      }
+      try {
+        const auth = (request as AuthenticatedRequest).auth!;
+        const includeSensitiveDetails = repository.hasPlatformPermission
+          ? await repository.hasPlatformPermission(
+              auth.user.id,
+              'platform.recovery.inspect_sensitive',
+            )
+          : false;
+        const events = await repository.listPlatformAuditEvents(
+          pageSize,
+          offset,
+          includeSensitiveDetails,
+        );
+        sendSuccess(response, { events, page, pageSize });
       } catch (error) {
         next(error);
       }
@@ -871,7 +1022,7 @@ export function createPlatformRouter(
   router.post(
     '/support-grants/:grantId/revoke',
     requireSession,
-    requirePlatformOwner,
+    createRequirePlatformPermission(repository, 'platform.support.revoke'),
     createRequireFreshMfaChallenge(repository, 'platform.support_grant.revoke', () => null),
     async (request, response, next) => {
       const grantId = String(request.params.grantId ?? '');

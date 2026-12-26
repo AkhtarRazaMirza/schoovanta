@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import { withPgSerializationRetry } from '../../db/retry.js';
 import {
@@ -18,6 +18,7 @@ import {
   platformTotpFactors,
   securityNotificationOutbox,
   sessions,
+  students,
   supportAccessActionApprovals,
   supportAccessGrantResources,
   supportAccessGrants,
@@ -25,7 +26,190 @@ import {
 } from '../../db/schema.js';
 import type { PlatformRepository } from './types.js';
 
+const SENSITIVE_PLATFORM_AUDIT_ACTION_PREFIXES = [
+  'platform.mfa.',
+  'platform.administrator.created',
+  'platform.admin.',
+  'platform.ownership.',
+  'platform.security_policy.',
+  'platform.account_recovery.',
+  'platform.institution.recovery_',
+  'platform.backup.policy.',
+  'platform.infrastructure.destructive.',
+] as const;
+
+export function redactSensitivePlatformAuditMetadata(
+  action: string,
+  metadata: Record<string, unknown>,
+  includeSensitiveDetails: boolean,
+): Record<string, unknown> {
+  const sensitive = SENSITIVE_PLATFORM_AUDIT_ACTION_PREFIXES.some(
+    (prefix) => action === prefix || action.startsWith(prefix),
+  );
+  return sensitive && !includeSensitiveDetails ? {} : metadata;
+}
+
 export const platformRepository: PlatformRepository = {
+  async getPlatformOverview() {
+    const [schoolTotals] = await db.select({ total: count() }).from(institutions);
+    const [activeTotals] = await db
+      .select({ total: count() })
+      .from(institutions)
+      .where(eq(institutions.status, 'active'));
+    const [onboardingTotals] = await db
+      .select({ total: count() })
+      .from(institutions)
+      .where(eq(institutions.status, 'onboarding_pending'));
+    const [restrictedTotals] = await db
+      .select({ total: count() })
+      .from(institutions)
+      .where(eq(institutions.status, 'restricted'));
+    const [suspendedTotals] = await db
+      .select({ total: count() })
+      .from(institutions)
+      .where(eq(institutions.status, 'suspended'));
+    const [studentTotals] = await db.select({ total: count() }).from(students);
+    const institutionRows = await db
+      .select({
+        id: institutions.id,
+        name: institutions.name,
+        slug: institutions.slug,
+        status: institutions.status,
+        createdAt: institutions.createdAt,
+        studentCount: count(students.id),
+      })
+      .from(institutions)
+      .leftJoin(students, eq(students.institutionId, institutions.id))
+      .groupBy(institutions.id)
+      .orderBy(desc(institutions.createdAt))
+      .limit(100);
+
+    return {
+      totalSchools: schoolTotals?.total ?? 0,
+      activeSchools: activeTotals?.total ?? 0,
+      onboardingSchools: onboardingTotals?.total ?? 0,
+      restrictedSchools: restrictedTotals?.total ?? 0,
+      suspendedSchools: suspendedTotals?.total ?? 0,
+      totalStudents: studentTotals?.total ?? 0,
+      institutions: institutionRows,
+    };
+  },
+  async listSupportAccessHistory(limit, offset) {
+    const grants = await db
+      .select({
+        id: supportAccessGrants.id,
+        institutionId: supportAccessGrants.institutionId,
+        institutionName: institutions.name,
+        institutionSlug: institutions.slug,
+        requestedByUserId: supportAccessGrants.requestedByUserId,
+        recipientUserId: supportAccessGrants.recipientUserId,
+        approvedByOwnerUserId: supportAccessGrants.approvedByOwnerUserId,
+        supportCaseId: supportAccessGrants.supportCaseId,
+        purpose: supportAccessGrants.purpose,
+        status: supportAccessGrants.status,
+        createdAt: supportAccessGrants.createdAt,
+        approvedAt: supportAccessGrants.approvedAt,
+        startsAt: supportAccessGrants.startsAt,
+        expiresAt: supportAccessGrants.expiresAt,
+        revokedAt: supportAccessGrants.revokedAt,
+        closedAt: supportAccessGrants.closedAt,
+      })
+      .from(supportAccessGrants)
+      .innerJoin(institutions, eq(institutions.id, supportAccessGrants.institutionId))
+      .orderBy(desc(supportAccessGrants.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    if (grants.length === 0) return [];
+
+    const userIds = [
+      ...new Set(
+        grants.flatMap((grant) =>
+          [grant.requestedByUserId, grant.recipientUserId, grant.approvedByOwnerUserId].filter(
+            (userId): userId is string => Boolean(userId),
+          ),
+        ),
+      ),
+    ];
+    const usersById = new Map(
+      (
+        await db
+          .select({ id: users.id, fullName: users.fullName, email: users.email })
+          .from(users)
+          .where(inArray(users.id, userIds))
+      ).map((user) => [user.id, user]),
+    );
+    const resources = await db
+      .select({
+        supportAccessGrantId: supportAccessGrantResources.supportAccessGrantId,
+        resourceType: supportAccessGrantResources.resourceType,
+        resourceId: supportAccessGrantResources.resourceId,
+      })
+      .from(supportAccessGrantResources)
+      .where(
+        inArray(
+          supportAccessGrantResources.supportAccessGrantId,
+          grants.map((g) => g.id),
+        ),
+      );
+    const resourcesByGrant = new Map<string, Array<{ resourceType: string; resourceId: string }>>();
+    for (const resource of resources) {
+      const current = resourcesByGrant.get(resource.supportAccessGrantId) ?? [];
+      current.push({ resourceType: resource.resourceType, resourceId: resource.resourceId });
+      resourcesByGrant.set(resource.supportAccessGrantId, current);
+    }
+
+    return grants.map((grant) => {
+      const requester = usersById.get(grant.requestedByUserId);
+      const recipient = usersById.get(grant.recipientUserId);
+      const approver = grant.approvedByOwnerUserId
+        ? usersById.get(grant.approvedByOwnerUserId)
+        : undefined;
+      return {
+        ...grant,
+        requestedByName: requester?.fullName ?? null,
+        requestedByEmail: requester?.email ?? null,
+        recipientName: recipient?.fullName ?? null,
+        recipientEmail: recipient?.email ?? null,
+        approvedByOwnerName: approver?.fullName ?? null,
+        approvedByOwnerEmail: approver?.email ?? null,
+        resources: resourcesByGrant.get(grant.id) ?? [],
+      };
+    });
+  },
+
+  async listPlatformAuditEvents(limit, offset, includeSensitiveDetails) {
+    const rows = await db
+      .select({
+        id: platformAuditEvents.id,
+        actorUserId: platformAuditEvents.actorUserId,
+        actorName: users.fullName,
+        actorEmail: users.email,
+        institutionId: platformAuditEvents.institutionId,
+        institutionName: institutions.name,
+        supportAccessGrantId: platformAuditEvents.supportAccessGrantId,
+        action: platformAuditEvents.action,
+        targetType: platformAuditEvents.targetType,
+        targetId: platformAuditEvents.targetId,
+        metadata: platformAuditEvents.metadata,
+        createdAt: platformAuditEvents.createdAt,
+      })
+      .from(platformAuditEvents)
+      .leftJoin(users, eq(users.id, platformAuditEvents.actorUserId))
+      .leftJoin(institutions, eq(institutions.id, platformAuditEvents.institutionId))
+      .orderBy(desc(platformAuditEvents.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    return rows.map((row) => ({
+      ...row,
+      metadata: redactSensitivePlatformAuditMetadata(
+        row.action,
+        row.metadata,
+        includeSensitiveDetails,
+      ),
+    }));
+  },
   async hasPlatformRole(userId, role) {
     const [row] = await db
       .select({ id: platformRoleAssignments.id })
@@ -52,6 +236,7 @@ export const platformRepository: PlatformRepository = {
       .where(
         and(
           eq(platformRoleAssignments.userId, userId),
+          eq(platformRoleAssignments.role, 'platform_owner'),
           eq(platformPermissions.code, permissionCode),
         ),
       )
@@ -600,73 +785,6 @@ export const platformRepository: PlatformRepository = {
         metadata: { reason },
       });
       return true;
-    });
-  },
-
-  async createPlatformAdministrator({ actorUserId, email, fullName, passwordHash, now }) {
-    return db.transaction(async (tx) => {
-      const normalizedEmail = email.trim().toLowerCase();
-      let [user] = await tx
-        .select({ id: users.id, email: users.email })
-        .from(users)
-        .where(eq(sql`lower(${users.email})`, normalizedEmail))
-        .limit(1);
-
-      if (!user) {
-        [user] = await tx
-          .insert(users)
-          .values({
-            email: normalizedEmail,
-            fullName: fullName.trim(),
-            passwordHash,
-            isActive: true,
-          })
-          .returning({ id: users.id, email: users.email });
-      }
-
-      const existingRoles = await tx
-        .select({ role: platformRoleAssignments.role })
-        .from(platformRoleAssignments)
-        .where(eq(platformRoleAssignments.userId, user.id));
-
-      if (existingRoles.some((r) => r.role === 'platform_owner')) {
-        return { ok: false as const, reason: 'owner_protected' as const };
-      }
-      if (existingRoles.some((r) => r.role === 'platform_administrator')) {
-        return { ok: false as const, reason: 'already_admin' as const };
-      }
-
-      await tx.insert(platformRoleAssignments).values({
-        userId: user.id,
-        role: 'platform_administrator',
-        assignedByUserId: actorUserId,
-      });
-
-      const adminsToNotify = await tx
-        .select({ userId: users.id, email: users.email })
-        .from(platformRoleAssignments)
-        .innerJoin(users, eq(users.id, platformRoleAssignments.userId))
-        .where(eq(users.isActive, true));
-
-      for (const admin of adminsToNotify) {
-        await tx.insert(securityNotificationOutbox).values({
-          userId: admin.userId,
-          eventType: 'platform.administrator.created',
-          recipientEmail: admin.email,
-          providerIdempotencyKey: `admin-created:${user.id}:${admin.userId}:${now.getTime()}`,
-          nextAttemptAt: now,
-        });
-      }
-
-      await tx.insert(platformAuditEvents).values({
-        actorUserId,
-        action: 'platform.administrator.created',
-        targetType: 'user',
-        targetId: user.id,
-        metadata: { role: 'platform_administrator', notifiedAdminCount: adminsToNotify.length },
-      });
-
-      return { ok: true as const, userId: user.id, notifiedAdminCount: adminsToNotify.length };
     });
   },
 
