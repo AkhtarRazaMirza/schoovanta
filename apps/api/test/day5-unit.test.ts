@@ -96,12 +96,25 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
     delete process.env.TOTP_ENCRYPTION_KEYS_JSON;
   });
 
-  it('denies Platform Admin and School roles on Platform Owner routes and rejects delivery_unknown manual retry', async () => {
+  it('denies non-owner accounts on Platform Owner routes and rejects delivery_unknown manual retry', async () => {
     const authRepo = createAuthRepoMock();
     const platformRepo: PlatformRepository = {
-      hasPlatformRole: vi.fn(async (_uid, role) => role === 'platform_administrator'),
+      hasPlatformRole: vi.fn(async () => false),
       findUserEmail: vi.fn(async () => 'admin@platform.test'),
-      findTotpFactorByStatus: vi.fn(async () => undefined),
+      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
+        status === 'active'
+          ? {
+              id: 'f1',
+              userId: 'user-1',
+              status: 'active' as const,
+              keyVersion: 'v1',
+              encryptedSecret: 'encrypted',
+              iv: 'iv',
+              authTag: 'tag',
+              lastVerifiedStep: 1,
+            }
+          : undefined,
+      ),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'factor-1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => ({
@@ -162,7 +175,20 @@ describe('Day 5 Platform TOTP, Key Versioning & Outbox Controls', () => {
     const platformRepo: PlatformRepository = {
       hasPlatformRole: vi.fn(async () => true),
       findUserEmail: vi.fn(async () => 'owner@platform.test'),
-      findTotpFactorByStatus: vi.fn(async () => undefined),
+      findTotpFactorByStatus: vi.fn(async (_uid, status) =>
+        status === 'active'
+          ? {
+              id: 'f1',
+              userId: 'user-1',
+              status: 'active' as const,
+              keyVersion: 'v1',
+              encryptedSecret: 'encrypted',
+              iv: 'iv',
+              authTag: 'tag',
+              lastVerifiedStep: 1,
+            }
+          : undefined,
+      ),
       createPendingTotpFactor: vi.fn(async () => ({ id: 'f1' })),
       activatePendingTotpFactor: vi.fn(async () => true),
       createActionMfaChallenge: vi.fn(async () => undefined),

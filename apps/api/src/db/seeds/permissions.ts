@@ -7,7 +7,7 @@ import {
   schoolRolePermissions,
 } from '../schema.js';
 
-type PlatformRole = 'platform_owner' | 'platform_administrator';
+type PlatformRole = 'platform_owner';
 type SchoolRole = 'school_owner' | 'principal' | 'school_administrator' | 'accountant' | 'teacher';
 type SchoolScope =
   'institution' | 'assigned_class' | 'financial' | 'own_record' | 'explicit_resource';
@@ -15,8 +15,10 @@ type PermissionDefinition = readonly [code: string, description: string, default
 
 export const PLATFORM_PERMISSION_DEFINITIONS = [
   ['platform.ownership.transfer', 'Transfer platform ownership.'],
-  ['platform.admin.create', 'Create a Platform Administrator after fresh MFA and confirmation.'],
-  ['platform.admin.privileges.update', 'Change Platform Administrator privileges.'],
+  [
+    'platform.institution.onboard',
+    'Create a school institution and invite its initial owner seats under approved onboarding procedures.',
+  ],
   ['platform.maintenance.read', 'View platform health and operational status.'],
   ['platform.maintenance.execute', 'Perform routine maintenance under approved procedures.'],
   ['platform.deploy.execute_approved', 'Execute an approved deployment or rollback.'],
@@ -226,23 +228,6 @@ export const SCHOOL_PERMISSION_DEFINITIONS: PermissionDefinition[] = [
 
 export const PLATFORM_ROLE_PERMISSION_CODES: Record<PlatformRole, readonly string[]> = {
   platform_owner: PLATFORM_PERMISSION_DEFINITIONS.map(([code]) => code),
-  platform_administrator: [
-    'platform.maintenance.read',
-    'platform.maintenance.execute',
-    'platform.deploy.execute_approved',
-    'platform.backup.execute',
-    'platform.backup.policy.request',
-    'platform.support.request',
-    'platform.support.access',
-    'platform.support.revoke',
-    'platform.support.history.read',
-    'platform.school.suspend',
-    'platform.migration.execute_approved',
-    'platform.infrastructure.destructive.request',
-    'platform.security_policy.request',
-    'platform.incident.manage',
-    'platform.audit.read',
-  ],
 };
 
 export const SCHOOL_ROLE_PERMISSION_CODES: Record<SchoolRole, readonly string[]> = {

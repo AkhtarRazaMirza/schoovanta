@@ -1206,29 +1206,11 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
         }),
       ).toBe(false);
 
-      // 2. Day 6: Platform Admin creation + Owner protection + SupportAccessContext + Migration Governance
-      const adminCreate = await platformRepository.createPlatformAdministrator!({
-        actorUserId: owner.id,
-        email: `padmin-${suffix}@schoovanta.test`,
-        fullName: 'Platform Admin',
-        passwordHash: await hashPassword('Admin-Pass-123!'),
-        now,
-      });
-      expect(adminCreate.ok).toBe(true);
-      if (!adminCreate.ok) throw new Error('expected ok');
-      const ownerProtect = await platformRepository.createPlatformAdministrator!({
-        actorUserId: owner.id,
-        email: `po-${suffix}@schoovanta.test`,
-        fullName: 'Owner',
-        passwordHash: await hashPassword('Owner-Pass-123!'),
-        now,
-      });
-      expect(ownerProtect).toEqual({ ok: false, reason: 'owner_protected' });
-
+      // Day 6: SupportAccessContext and Migration Governance use the single V1 Platform Owner role.
       const { grantId } = await platformRepository.requestSupportAccessGrant!({
         institutionId: instA.id,
-        requestedByUserId: adminCreate.userId,
-        recipientUserId: adminCreate.userId,
+        requestedByUserId: owner.id,
+        recipientUserId: owner.id,
         supportCaseId: `CASE-${suffix}`,
         purpose: 'Inspect class record',
         resources: [{ resourceType: 'school_class', resourceId: 'cls-1' }],
@@ -1251,7 +1233,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
 
       const ctxOk = await platformRepository.resolveSupportAccessContext!({
         grantId,
-        actorUserId: adminCreate.userId,
+        actorUserId: owner.id,
         institutionId: instA.id,
         supportCaseId: `CASE-${suffix}`,
         resourceType: 'school_class',
@@ -1262,7 +1244,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminCreate.userId,
+          actorUserId: owner.id,
           institutionId: instB.id,
           supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
@@ -1281,7 +1263,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
       expect(
         await platformRepository.resolveSupportAccessContext!({
           grantId,
-          actorUserId: adminCreate.userId,
+          actorUserId: owner.id,
           institutionId: instA.id,
           supportCaseId: `CASE-${suffix}`,
           resourceType: 'school_class',
@@ -1305,14 +1287,7 @@ describe('Days 5-10 Comprehensive PG 17 Governance, Isolation & Academic Lifecyc
           now,
         }),
       ).toEqual({ ok: false, reason: 'self_approval_forbidden' });
-      const migExec = await platformRepository.executeProductionMigration!({
-        actorUserId: adminCreate.userId,
-        approvalEventId: migApproval.approvalEventId,
-        migrationName: '0030_future.sql',
-        checksum: 'sha256-abc12345',
-        now,
-      });
-      expect(migExec.ok).toBe(true);
+      // A second independent platform approver is intentionally unavailable in V1.
 
       // 3. Days 9-10: Academic Session lifecycle + Class deactivation + DEC-029 Section reuse
       const sess1 = await schoolRepository.createAcademicSession({
@@ -1502,15 +1477,8 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
 
     await db.insert(platformRoleAssignments).values({ userId: owner.id, role: 'platform_owner' });
 
-    const adminCreate = await platformRepository.createPlatformAdministrator!({
-      actorUserId: owner.id,
-      email: `d6-pa-${suffix}@schoovanta.test`,
-      fullName: 'Day 6 Platform Admin',
-      passwordHash: await hashPassword('Admin-Pass-123!'),
-      now,
-    });
-    if (!adminCreate.ok) throw new Error('Expected platform administrator creation to succeed');
-    const adminId = adminCreate.userId;
+    // V1 intentionally has one platform role: Platform Owner.
+    const adminId = owner.id;
 
     const [instA] = await db
       .insert(institutions)
@@ -1532,7 +1500,7 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
     try {
       // 1. Seeded platform RBAC & separation from school membership
       expect(
-        await platformRepository.hasPlatformPermission!(owner.id, 'platform.admin.create'),
+        await platformRepository.hasPlatformPermission!(owner.id, 'platform.institution.onboard'),
       ).toBe(true);
       expect(
         await platformRepository.hasPlatformPermission!(owner.id, 'platform.school.restore'),
@@ -1550,10 +1518,13 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         ),
       ).toBe(true);
       expect(
-        await platformRepository.hasPlatformPermission!(adminId, 'platform.admin.create'),
+        await platformRepository.hasPlatformPermission!(
+          schoolUser.id,
+          'platform.institution.onboard',
+        ),
       ).toBe(false);
       expect(
-        await platformRepository.hasPlatformPermission!(adminId, 'platform.school.restore'),
+        await platformRepository.hasPlatformPermission!(schoolUser.id, 'platform.school.restore'),
       ).toBe(false);
       expect(
         await platformRepository.hasPlatformPermission!(schoolUser.id, 'platform.school.suspend'),
@@ -2006,32 +1977,22 @@ describe('Day 6 PG 17 Seeded Platform RBAC, Emergency Suspension, SupportAccessC
         }),
       ).toEqual({ ok: false, reason: 'support_access_denied' });
 
-      // 4. Migration approval is single-use and concurrent execution allows exactly 1 winner
+      // V1 has one Platform Owner; requester self-approval must remain blocked.
       const migApproval = await platformRepository.approveProductionMigration!({
         actorUserId: owner.id,
         migrationName: `0030_d6_${suffix}.sql`,
         checksum: 'sha256-d6-checksum',
         now,
       });
-      const [m1, m2] = await Promise.all([
-        platformRepository.executeProductionMigration!({
-          actorUserId: adminId,
+      expect(
+        await platformRepository.executeProductionMigration!({
+          actorUserId: owner.id,
           approvalEventId: migApproval.approvalEventId,
           migrationName: `0030_d6_${suffix}.sql`,
           checksum: 'sha256-d6-checksum',
           now,
         }),
-        platformRepository.executeProductionMigration!({
-          actorUserId: adminId,
-          approvalEventId: migApproval.approvalEventId,
-          migrationName: `0030_d6_${suffix}.sql`,
-          checksum: 'sha256-d6-checksum',
-          now,
-        }),
-      ]);
-      expect([m1.ok, m2.ok].filter(Boolean)).toHaveLength(1);
-      const failedMig = m1.ok ? m2 : m1;
-      expect(failedMig).toEqual({ ok: false, reason: 'already_executed' });
+      ).toEqual({ ok: false, reason: 'self_approval_forbidden' });
     } finally {
       try {
         await db.delete(membershipRoles).where(eq(membershipRoles.institutionId, instA.id));

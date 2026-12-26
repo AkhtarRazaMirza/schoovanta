@@ -47,10 +47,21 @@ function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
-export function createRequireSession(repository: AuthRepository = authRepository) {
+export function createRequireSession(
+  repository: AuthRepository = authRepository,
+  options: { allowDevelopmentPreview?: boolean } = {},
+) {
   return async (request: Request, response: Response, next: NextFunction) => {
     try {
-      if (isDevelopmentPreviewEnabled()) {
+      // A real session always wins over a stale preview-role cookie. Platform routes
+      // explicitly disable preview identities; an invalid real cookie fails closed.
+      const accessJwt = readCookie(request, ACCESS_COOKIE_NAME);
+
+      if (
+        options.allowDevelopmentPreview !== false &&
+        isDevelopmentPreviewEnabled() &&
+        !accessJwt
+      ) {
         const selectedRole = readCookie(request, DEV_PREVIEW_ROLE_COOKIE) ?? 'principal';
         const selectedAccount = DEV_PREVIEW_ACCOUNTS[selectedRole];
         if (!selectedAccount) {
@@ -80,7 +91,6 @@ export function createRequireSession(repository: AuthRepository = authRepository
         return;
       }
 
-      const accessJwt = readCookie(request, ACCESS_COOKIE_NAME);
       if (!accessJwt) {
         sendError(response, 401, 'UNAUTHENTICATED', 'Sign in to continue.');
         return;

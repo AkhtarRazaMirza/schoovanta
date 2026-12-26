@@ -73,12 +73,73 @@ export interface SecurityNotificationRecord {
   createdAt: Date;
 }
 
+export interface SupportAccessHistoryRecord {
+  id: string;
+  institutionId: string;
+  institutionName: string;
+  institutionSlug: string;
+  requestedByUserId: string;
+  requestedByName: string | null;
+  requestedByEmail: string | null;
+  recipientUserId: string;
+  recipientName: string | null;
+  recipientEmail: string | null;
+  approvedByOwnerUserId: string | null;
+  approvedByOwnerName: string | null;
+  approvedByOwnerEmail: string | null;
+  supportCaseId: string;
+  purpose: string;
+  status: string;
+  createdAt: Date;
+  approvedAt: Date | null;
+  startsAt: Date | null;
+  expiresAt: Date | null;
+  revokedAt: Date | null;
+  closedAt: Date | null;
+  resources: Array<{ resourceType: string; resourceId: string }>;
+}
+
+export interface PlatformAuditEventRecord {
+  id: string;
+  actorUserId: string | null;
+  institutionId: string | null;
+  supportAccessGrantId: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: Date;
+}
+
+export interface PlatformInstitutionSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  createdAt: Date;
+  studentCount: number;
+}
+
+export interface PlatformOverview {
+  totalSchools: number;
+  activeSchools: number;
+  onboardingSchools: number;
+  restrictedSchools: number;
+  suspendedSchools: number;
+  totalStudents: number;
+  institutions: PlatformInstitutionSummary[];
+}
+
 export interface PlatformRepository {
-  hasPlatformRole(
-    userId: string,
-    role: 'platform_owner' | 'platform_administrator',
-  ): Promise<boolean>;
+  hasPlatformRole(userId: string, role: 'platform_owner'): Promise<boolean>;
+  getPlatformOverview?(): Promise<PlatformOverview>;
   hasPlatformPermission?(userId: string, permissionCode: string): Promise<boolean>;
+  listSupportAccessHistory?(limit: number, offset: number): Promise<SupportAccessHistoryRecord[]>;
+  listPlatformAuditEvents?(
+    limit: number,
+    offset: number,
+    includeSensitiveDetails: boolean,
+  ): Promise<PlatformAuditEventRecord[]>;
   suspendInstitution?(input: {
     actorUserId: string;
     institutionId: string;
@@ -162,16 +223,6 @@ export interface PlatformRepository {
     reason: string;
     now: Date;
   }): Promise<boolean>;
-  createPlatformAdministrator?(input: {
-    actorUserId: string;
-    email: string;
-    fullName: string;
-    passwordHash: string;
-    now: Date;
-  }): Promise<
-    | { ok: true; userId: string; notifiedAdminCount: number }
-    | { ok: false; reason: 'already_admin' | 'owner_protected' }
-  >;
   requestSupportAccessGrant?(input: {
     institutionId: string;
     requestedByUserId: string;

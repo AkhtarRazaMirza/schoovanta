@@ -313,6 +313,24 @@ describe('development preview authentication', () => {
     );
   });
 
+  it('rejects development preview identities when preview authentication is explicitly disabled', async () => {
+    const repository = createRepository();
+    const app = express();
+    app.get(
+      '/platform',
+      createRequireSession(repository, { allowDevelopmentPreview: false }),
+      (_request, response) => response.sendStatus(200),
+    );
+
+    const response = await request(app)
+      .get('/platform')
+      .set('Cookie', 'schoovanta_dev_preview_role=principal');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('UNAUTHENTICATED');
+    expect(repository.findUserByEmail).not.toHaveBeenCalled();
+  });
+
   it('uses the selected demo role cookie to load the matching seeded account', async () => {
     const repository = createRepository();
     vi.mocked(repository.findUserByEmail).mockResolvedValue({
@@ -347,6 +365,29 @@ describe('development preview authentication', () => {
     expect(response.body.user.email).toBe('accountant@demo.schoovanta.test');
     expect(response.body.institution.roles).toEqual(['accountant']);
     expect(repository.findUserByEmail).toHaveBeenCalledWith('accountant@demo.schoovanta.test');
+  });
+
+  it('prefers a valid real session over a stale development preview role cookie', async () => {
+    const repository = createRepository();
+    const app = express();
+    app.get('/preview', createRequireSession(repository), (request, response) => {
+      const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest)
+        .auth!;
+      response.json({ user: auth.user, sessionId: auth.sessionId });
+    });
+
+    const response = await request(app)
+      .get('/preview')
+      .set('Cookie', [
+        `schoovanta_access=${signAccessToken('user-1', 'session-1')}`,
+        'schoovanta_dev_preview_role=principal',
+      ]);
+
+    expect(response.status).toBe(200);
+    expect(response.body.user.email).toBe('owner@example.com');
+    expect(response.body.sessionId).toBe('session-1');
+    expect(repository.findSessionById).toHaveBeenCalledWith('session-1');
+    expect(repository.findUserByEmail).not.toHaveBeenCalled();
   });
 
   it('rejects unknown development preview roles instead of falling back to an account', async () => {
