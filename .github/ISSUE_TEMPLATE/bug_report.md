@@ -1,9 +1,9 @@
 ---
 name: Bug report
 about: Report a reproducible defect using synthetic data
-title: "bug: "
+title: 'bug: '
 labels: bug
-assignees: ""
+assignees: ''
 ---
 
 ## What happened?
