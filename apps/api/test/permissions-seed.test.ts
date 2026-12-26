@@ -24,22 +24,8 @@ describe('permission seed baseline', () => {
     }
   });
 
-  it('keeps Platform Administrator privileges below reserved Owner authority', () => {
-    const administrator = new Set(PLATFORM_ROLE_PERMISSION_CODES.platform_administrator);
-    const ownerOnly = [
-      'platform.ownership.transfer',
-      'platform.admin.create',
-      'platform.admin.privileges.update',
-      'platform.backup.policy.update',
-      'platform.support.approve',
-      'platform.support.sensitive_detail.read',
-      'platform.school.restore',
-      'platform.migration.approve',
-      'platform.infrastructure.destructive',
-      'platform.security_policy.update',
-      'platform.recovery.inspect_sensitive',
-    ];
-    expect(ownerOnly.every((code) => !administrator.has(code))).toBe(true);
+  it('assigns the complete registered platform permission catalog only to the V1 Platform Owner role', () => {
+    expect(Object.keys(PLATFORM_ROLE_PERMISSION_CODES)).toEqual(['platform_owner']);
     expect(PLATFORM_ROLE_PERMISSION_CODES.platform_owner).toEqual([...platformCatalog]);
   });
 

@@ -68,8 +68,11 @@ export default function HomePage() {
             <Link className="nav-login" href="/login">
               Sign in
             </Link>
-            <Link className="nav-cta" href="/login">
-              Open your workspace <span>↗</span>
+            <Link className="nav-login" href="/register-school">
+              Register your school
+            </Link>
+            <Link className="nav-cta" href="/register-school">
+              Register your school <span>↗</span>
             </Link>
           </div>
         </nav>

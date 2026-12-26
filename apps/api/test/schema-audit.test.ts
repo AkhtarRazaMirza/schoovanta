@@ -83,7 +83,7 @@ function buildValidCatalogSnapshot(): SchemaCatalogSnapshot {
 }
 
 describe('Schema ownership audit (D7-REV-001)', () => {
-  it('defines disjoint inventories whose union matches all 62 Drizzle schema tables', () => {
+  it('defines disjoint inventories whose union matches all 63 Drizzle schema tables', () => {
     const drizzleTables = collectDrizzleSchemaTables(schemaRoot);
     const tenantSet = new Set<string>(TENANT_OWNED_TABLES);
     const globalSet = new Set<string>(GLOBAL_SHARED_TABLES);
@@ -92,7 +92,11 @@ describe('Schema ownership audit (D7-REV-001)', () => {
 
     expect(TENANT_OWNED_TABLES.length).toBe(45);
     expect(GLOBAL_SHARED_TABLES.length).toBe(15);
-    expect(optionalKeys.sort()).toEqual(['platform_audit_events', 'platform_mfa_challenges']);
+    expect(optionalKeys.sort()).toEqual([
+      'platform_audit_events',
+      'platform_mfa_challenges',
+      'school_registration_requests',
+    ]);
 
     expect(tenantSet.size).toBe(TENANT_OWNED_TABLES.length);
     expect(globalSet.size).toBe(GLOBAL_SHARED_TABLES.length);
@@ -105,22 +109,22 @@ describe('Schema ownership audit (D7-REV-001)', () => {
     }
 
     const union = new Set<string>([...tenantSet, ...globalSet, ...optionalSet]);
-    expect(union.size).toBe(62);
+    expect(union.size).toBe(63);
     expect([...union].sort()).toEqual([...drizzleTables.keys()].sort());
   });
 
-  it('passes when a valid 62-table catalog matches the reviewed ownership inventories', () => {
+  it('passes when a valid 63-table catalog matches the reviewed ownership inventories', () => {
     const result = evaluateSchemaAudit(
       buildValidCatalogSnapshot(),
       DEFAULT_SCHEMA_OWNERSHIP_INVENTORIES,
       '2026-12-23T00:00:00.000Z',
     );
     expect(result.issues).toEqual([]);
-    expect(result.summary.drizzleTableCount).toBe(62);
-    expect(result.summary.pgTableCount).toBe(62);
+    expect(result.summary.drizzleTableCount).toBe(63);
+    expect(result.summary.pgTableCount).toBe(63);
     expect(result.summary.tenantOwnedCount).toBe(45);
     expect(result.summary.globalSharedCount).toBe(15);
-    expect(result.summary.optionalScopeCount).toBe(2);
+    expect(result.summary.optionalScopeCount).toBe(3);
   });
 
   it('fails if an expected tenant-owned table loses its institution_id column', () => {
