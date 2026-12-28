@@ -1,56 +1,132 @@
 # Schoovanta
 
-**Smarter School Management. Simpler Everyday Operations.**
+Schoovanta is a school-management platform I'm building around the everyday work of running a school: maintaining student records, organising classes and staff, recording attendance, and keeping track of fee payments.
 
-Schoovanta is a school-management SaaS project being developed to help schools manage essential day-to-day operations through a secure, multi-tenant platform.
+The aim is to make those workflows dependable and straightforward, with school data kept separate at the server level. The project is under active development; it is not yet a production-ready service.
 
-> **Project status:** Early development / engineering baseline. This repository does not yet represent a production-ready application.
+## What is in the repository
 
-## Initial product scope
+This is a pnpm workspace with two applications and shared packages:
 
-The planned first release is focused on three core operational areas:
+| Path | Responsibility |
+| --- | --- |
+| `apps/web` | Next.js web application |
+| `apps/api` | Express API, authentication, business rules and database access |
+| `packages/contracts` | Shared application contracts |
+| `packages/database` | Shared database package |
+| `packages/config` | Shared TypeScript configuration |
+| `packages/ui` | Shared UI package |
 
-- **Student records:** maintain student profiles and school/class/section assignments.
-- **Fee subledger:** record and track manually verified fee payments and receipts. This is not a general accounting system and does not initially include a payment gateway.
-- **Daily attendance:** record one attendance session per class/section per school-local date.
+The current codebase includes the foundations and workflows for:
 
-School setup, academic years, classes, sections, staff membership, roles and permissions are foundational capabilities required to operate these workflows safely.
+- **School setup and access** — institutions, memberships, invitations, roles and permissions.
+- **Academic structure** — academic sessions, classes and sections.
+- **Student records** — registration, directory/profile data and enrolment lifecycle operations.
+- **Staff** — staff records and membership workflows.
+- **Attendance** — class/section attendance sessions, records and correction flows.
+- **Fees** — fee plans and categories, student fee records, payment entries and receipt-related records. Payments are recorded by the school; there is no online payment gateway.
+- **Imports** — import batches and row-level processing.
 
-## Security and data principles
+This list describes code present in the repository, not a claim that every workflow is complete or ready for use by a school. The active V1 requirements and implementation decisions are maintained in the project's planning documents.
 
-- Enforce school/tenant boundaries on the server for every data access and mutation.
-- Apply server-side authentication and authorization; never rely on client-supplied tenant identifiers or UI hiding.
-- Keep an audit trail for sensitive operations, especially fee and attendance changes.
-- Use synthetic data for development and demonstrations.
-- Do not add real student, guardian, staff or financial information to this repository.
-- Never commit secrets, credentials, private keys or environment files.
+## Stack
 
-## Current exclusions
+- **Web:** Next.js 16, React 19 and TypeScript
+- **API:** Node.js, Express 5 and TypeScript
+- **Database:** PostgreSQL 17 with Drizzle ORM and Drizzle Kit
+- **Workspace:** pnpm and Turborepo
+- **Validation:** Zod
+- **Tests:** Vitest, Supertest and PostgreSQL-backed integration tests
 
-The initial release does not include a parent portal, guardian self-service, parent messaging, online payment gateway, general ledger/accounting, period-wise attendance or a native mobile application.
+## Run locally
 
-## Development approach
+### Requirements
 
-Implementation will follow the product requirements and the build-first execution roadmap. Technology and architecture decisions will be recorded after repository/environment review and documented technical evaluation. Security, tenant-isolation, data-integrity and recovery tests are release requirements.
+- Node.js 24 or newer
+- pnpm 11.24.0
+- Docker with Docker Compose
 
-## Project documentation
+### 1. Install dependencies and configure the environment
 
-Product requirements, architecture notes, execution roadmaps and other planning documents are maintained separately from this application repository. They are intentionally excluded from Git tracking; this repository is for application source code and its essential developer-facing README.
+Clone the repository, install dependencies and create your local environment file:
 
-## Development status
+```bash
+git clone https://github.com/AkhtarRazaMirza/schoovanta.git
+cd schoovanta
+pnpm install
+cp .env.example .env
+```
 
-No production deployment or real-school onboarding is implied by this repository. A controlled pilot requires separate school authorization, policy validation, security/privacy review and operational readiness evidence.
+Update the local values in `.env`. In particular, set a local PostgreSQL password and use a unique `AUTH_JWT_SECRET` of at least 32 characters. Keep this file out of Git.
 
-## Local development
+The example configuration points the local database at `localhost:5434`.
 
-Requirements: Node.js 24+ and pnpm 11.24.0.
+### 2. Start PostgreSQL
 
-Copy .env.example to .env, run pnpm install, then run pnpm dev.
-The web application runs on http://localhost:3000; the API runs on http://localhost:4000.
-The API liveness endpoint is GET /api/v1/health. It confirms that the API process responds;
-it does not verify database connectivity.
+```bash
+docker compose up -d postgres
+```
 
-Useful checks: pnpm lint, pnpm typecheck, pnpm test, and pnpm build.
+Wait for the container health check to pass before continuing.
 
-This foundation intentionally has no database connection, migrations, authentication, or school
-workflow implementation. Continue using synthetic data only.
+### 3. Apply database migrations
+
+```bash
+pnpm --filter @schoovanta/api db:migrate
+```
+
+### 4. Start the applications
+
+From the repository root:
+
+```bash
+pnpm dev
+```
+
+The web application is available at [http://localhost:3000](http://localhost:3000), and the API listens at [http://localhost:4000](http://localhost:4000).
+
+The API liveness endpoint is `GET /api/v1/health`. It confirms that the API process responds; it is not a database-readiness check.
+
+## Useful commands
+
+Run these from the repository root unless noted otherwise.
+
+| Command | What it does |
+| --- | --- |
+| `pnpm dev` | Start the web and API development servers |
+| `pnpm build` | Build the workspace applications |
+| `pnpm lint` | Run ESLint across the workspace |
+| `pnpm typecheck` | Run TypeScript checks |
+| `pnpm test` | Run the configured unit and API test suites |
+| `pnpm format:check` | Check formatting without changing files |
+| `pnpm ui:check` | Check the UI lock constraints |
+
+The API also has database-backed tests. They use a disposable PostgreSQL database and are deliberately separate from the default unit-test command:
+
+```bash
+pnpm --filter @schoovanta/api test:db
+```
+
+Only run that command with the disposable test-database configuration expected by the test suite. Never point integration tests at a database containing real school data.
+
+## Data and security
+
+School data must remain scoped to the authenticated school membership. Tenant boundaries, authentication and authorization are enforced by the API; hiding a screen in the browser is not an access-control mechanism.
+
+A few rules guide development:
+
+- Use synthetic records for local development, tests and demonstrations.
+- Do not put real student, guardian, staff or financial information in this repository.
+- Do not commit `.env` files, credentials, tokens, private keys or production data.
+- Treat fee and attendance changes as sensitive operations and preserve the relevant audit history.
+- Keep development-only authentication or preview settings disabled outside local development.
+
+## Project status
+
+Schoovanta is being built in stages. Features, permissions, data rules and release criteria are being verified as implementation progresses. A successful local build or passing test suite is not, by itself, evidence that the product is ready for production or for onboarding a school.
+
+For now, this repository is intended for development and engineering review. Production use requires the remaining product, security, privacy, operational and deployment checks to be completed.
+
+---
+
+Built by [Akhtar Raza](https://github.com/AkhtarRazaMirza).
