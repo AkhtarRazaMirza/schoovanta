@@ -367,6 +367,33 @@ describe('development preview authentication', () => {
     expect(repository.findUserByEmail).toHaveBeenCalledWith('accountant@demo.schoovanta.test');
   });
 
+  it('uses a separate active demo identity for the School Administrator preview', async () => {
+    const repository = createRepository();
+    vi.mocked(repository.findUserByEmail).mockResolvedValue({
+      id: 'demo-administrator-preview',
+      email: 'administrator-preview@demo.schoovanta.test',
+      fullName: 'Demo Administrator',
+      passwordHash: null,
+      isActive: true,
+    });
+    const app = express();
+    app.get('/preview', createRequireSession(repository), (request, response) => {
+      const auth = (request as import('../src/modules/auth/middleware.js').AuthenticatedRequest)
+        .auth!;
+      response.json({ user: auth.user });
+    });
+
+    const response = await request(app)
+      .get('/preview')
+      .set('Cookie', 'schoovanta_dev_preview_role=administrator');
+
+    expect(response.status).toBe(200);
+    expect(response.body.user.email).toBe('administrator-preview@demo.schoovanta.test');
+    expect(repository.findUserByEmail).toHaveBeenCalledWith(
+      'administrator-preview@demo.schoovanta.test',
+    );
+  });
+
   it('prefers a valid real session over a stale development preview role cookie', async () => {
     const repository = createRepository();
     const app = express();

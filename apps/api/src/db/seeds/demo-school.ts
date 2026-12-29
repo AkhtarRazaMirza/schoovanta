@@ -99,7 +99,7 @@ const accountDefinitions = [
   {
     key: 'admin',
     name: 'Demo Administrator',
-    email: 'administrator@demo.schoovanta.test',
+    email: 'administrator-preview@demo.schoovanta.test',
     role: 'school_administrator' as const,
     designation: 'School Administrator',
   },

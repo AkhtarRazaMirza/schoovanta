@@ -21,7 +21,10 @@ const DEV_PREVIEW_ROLE_COOKIE = 'schoovanta_dev_preview_role';
 const DEV_PREVIEW_ACCOUNTS: Record<string, { email: string; label: string }> = {
   owner: { email: 'owner@demo.schoovanta.test', label: 'School Owner' },
   principal: { email: 'principal@demo.schoovanta.test', label: 'Principal' },
-  administrator: { email: 'administrator@demo.schoovanta.test', label: 'School Administrator' },
+  administrator: {
+    email: 'administrator-preview@demo.schoovanta.test',
+    label: 'School Administrator',
+  },
   accountant: { email: 'accountant@demo.schoovanta.test', label: 'Accountant' },
   teacher: { email: 'teacher01@demo.schoovanta.test', label: 'Teacher' },
 };
