@@ -253,6 +253,20 @@
       "when": 1798287123534,
       "tag": "0035_school_registration_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798540573753,
+      "tag": "0036_narrow_namorita",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798541198033,
+      "tag": "0037_tearful_harpoon",
+      "breakpoints": true
     }
   ]
 }

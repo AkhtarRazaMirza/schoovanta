@@ -1,0 +1,481 @@
+.staffPage {
+  min-width: 0;
+}
+
+.pageHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 22px 0 18px;
+}
+
+.pageHeading h2 {
+  margin: 0 0 5px;
+}
+
+.pageHeading > div:first-child > p:last-child {
+  margin: 0;
+  max-width: 620px;
+  color: var(--color-text-muted, #a1a1a1);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.headingActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+
+.createToggle {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 15px;
+  border: 1px solid #d6a078;
+  border-radius: 9px;
+  background: #d6a078;
+  color: #111;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.createToggle:hover {
+  border-color: #e7b78f;
+  background: #e7b78f;
+  transform: translateY(-1px);
+}
+
+.createToggle:focus-visible,
+.cancelButton:focus-visible {
+  outline: 2px solid #e7b78f;
+  outline-offset: 3px;
+}
+
+.createToggle span {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.createPanel {
+  margin-bottom: 18px;
+  animation: revealPanel 180ms ease-out;
+}
+
+.createPanel :global(.form-card-heading) {
+  margin-bottom: 18px;
+}
+
+.formActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+
+.cancelButton {
+  min-height: 39px;
+  padding: 0 15px;
+  border: 1px solid #383838;
+  border-radius: 8px;
+  background: #151515;
+  color: #e5e5e5;
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.cancelButton:hover:not(:disabled) {
+  border-color: #666;
+  background: #202020;
+}
+
+.cancelButton:disabled,
+.createToggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@keyframes revealPanel {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 760px) {
+  .pageHeading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .headingActions {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .headingActions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .createToggle {
+    width: 100%;
+  }
+
+  .formActions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .formActions > button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .createPanel {
+    animation: none;
+  }
+
+  .createToggle {
+    transition: none;
+  }
+}
+
+.sectionNav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 22px;
+  padding: 6px;
+  overflow-x: auto;
+  border: 1px solid #292929;
+  border-radius: 12px;
+  background: #0d0d0d;
+  scrollbar-width: thin;
+}
+
+.sectionNav button {
+  display: inline-flex;
+  min-height: 39px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #a1a1a1;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.sectionNav button:hover {
+  background: #171717;
+  color: #f5f5f5;
+}
+
+.sectionNav button.activeNav {
+  border-color: #554536;
+  background: #24201c;
+  color: #e7b78f;
+}
+
+.sectionNav button:focus-visible,
+.quickActions button:focus-visible {
+  outline: 2px solid #d6a078;
+  outline-offset: 2px;
+}
+
+.sectionNav button span {
+  display: inline-grid;
+  min-width: 19px;
+  height: 19px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #3a2c22;
+  color: #e7b78f;
+  font-size: 0.65rem;
+  font-weight: 650;
+}
+
+.overviewGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+}
+
+.overviewCard,
+.overviewActions {
+  min-width: 0;
+  padding: 19px;
+  border: 1px solid #292929;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #111 0%, #0b0b0b 100%);
+}
+
+.overviewCard {
+  display: flex;
+  min-height: 126px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 7px;
+}
+
+.overviewCard > span {
+  color: #aaa;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+}
+
+.overviewCard strong {
+  color: #f4f1eb;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(1.8rem, 3vw, 2.35rem);
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.overviewCard small {
+  color: #777;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.overviewActions {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  padding: 21px;
+}
+
+.overviewActions h3 {
+  margin: 4px 0;
+  color: #f0eee9;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.overviewActions p:last-child {
+  margin: 0;
+  color: #888;
+  font-size: 0.73rem;
+}
+
+.quickActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.quickActions button {
+  min-height: 37px;
+  padding: 0 12px;
+  border: 1px solid #3b342d;
+  border-radius: 8px;
+  background: #171513;
+  color: #e7d7c8;
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.quickActions button:hover {
+  border-color: #8b684d;
+  background: #211b16;
+}
+
+@media (max-width: 900px) {
+  .overviewGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overviewActions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .quickActions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 560px) {
+  .sectionNav {
+    margin-bottom: 17px;
+  }
+
+  .sectionNav button {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 0.7rem;
+  }
+
+  .overviewGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .overviewCard {
+    min-height: 105px;
+  }
+
+  .quickActions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .quickActions button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sectionNav button {
+    transition: none;
+  }
+}
+
+.assignmentHistoryTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 16px 0 10px;
+}
+
+.assignmentHistoryTabs button {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border: 1px solid #343434;
+  border-radius: 8px;
+  background: #111;
+  color: #aaa;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.assignmentHistoryTabs button.assignmentHistoryActive {
+  border-color: #765b43;
+  background: #211a15;
+  color: #e8bd98;
+}
+
+.assignmentHistoryTabs button span {
+  display: inline-grid;
+  min-width: 19px;
+  height: 19px;
+  place-items: center;
+  border-radius: 999px;
+  background: #29231d;
+  color: #e8bd98;
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.assignmentCancelForm {
+  display: grid;
+  min-width: min(100%, 300px);
+  gap: 9px;
+}
+
+.assignmentCancelForm label {
+  display: grid;
+  gap: 5px;
+  color: #b7b1a9;
+  font-size: 0.7rem;
+}
+
+.assignmentCancelForm input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #49413a;
+  border-radius: 7px;
+  background: #111;
+  color: #f1eee9;
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.assignmentCancelForm > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.assignmentCancelButton {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid #81564b;
+  border-radius: 7px;
+  background: #2a1917;
+  color: #e9b1a5;
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.assignmentCancelButton:hover:not(:disabled) {
+  background: #3a211e;
+}
+
+.assignmentCancelButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.assignmentHistoryTabs button:focus-visible,
+.assignmentCancelButton:focus-visible,
+.assignmentCancelForm input:focus-visible {
+  outline: 2px solid #d6a078;
+  outline-offset: 2px;
+}
+
+.assignmentHistoryActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

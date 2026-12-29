@@ -300,6 +300,9 @@ export const peopleRepository: PeopleRepository = {
         sectionLabel: sectionOfferings.label,
         startsOn: teacherAssignments.startsOn,
         endsOn: teacherAssignments.endsOn,
+        cancelledAt: teacherAssignments.cancelledAt,
+        cancellationReason: teacherAssignments.cancellationReason,
+        archivedAt: teacherAssignments.archivedAt,
       })
       .from(teacherAssignments)
       .innerJoin(
@@ -456,6 +459,7 @@ export const peopleRepository: PeopleRepository = {
           id: teacherAssignments.id,
           startsOn: teacherAssignments.startsOn,
           endsOn: teacherAssignments.endsOn,
+          cancelledAt: teacherAssignments.cancelledAt,
         })
         .from(teacherAssignments)
         .where(
@@ -469,6 +473,10 @@ export const peopleRepository: PeopleRepository = {
       if (!assignment)
         throw Object.assign(new Error('Assignment not found'), {
           code: 'TEACHER_ASSIGNMENT_NOT_FOUND',
+        });
+      if (assignment.cancelledAt)
+        throw Object.assign(new Error('Assignment is cancelled'), {
+          code: 'TEACHER_ASSIGNMENT_ALREADY_CANCELLED',
         });
       if (
         input.endsOn < assignment.startsOn ||
@@ -491,6 +499,154 @@ export const peopleRepository: PeopleRepository = {
         metadata: { endsOn: result.endsOn },
       });
       return result;
+    });
+  },
+
+  async cancelTeacherAssignment(input) {
+    return db.transaction(async (transaction) => {
+      const [assignment] = await transaction
+        .select({
+          id: teacherAssignments.id,
+          startsOn: teacherAssignments.startsOn,
+          endsOn: teacherAssignments.endsOn,
+          cancelledAt: teacherAssignments.cancelledAt,
+        })
+        .from(teacherAssignments)
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.id, input.assignmentId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!assignment)
+        throw Object.assign(new Error('Assignment not found'), {
+          code: 'TEACHER_ASSIGNMENT_NOT_FOUND',
+        });
+      if (assignment.cancelledAt)
+        throw Object.assign(new Error('Assignment is already cancelled'), {
+          code: 'TEACHER_ASSIGNMENT_ALREADY_CANCELLED',
+        });
+      const [dateRow] = await transaction
+        .select({ currentDate: sql<string>`CURRENT_DATE::text` })
+        .from(teacherAssignments)
+        .where(eq(teacherAssignments.id, assignment.id))
+        .limit(1);
+      if (assignment.startsOn <= dateRow.currentDate)
+        throw Object.assign(new Error('Only upcoming assignments can be cancelled'), {
+          code: 'TEACHER_ASSIGNMENT_NOT_UPCOMING',
+        });
+      const [result] = await transaction
+        .update(teacherAssignments)
+        .set({
+          cancelledAt: sql`now()`,
+          cancelledByUserId: input.actorUserId,
+          cancellationReason: input.reason,
+        })
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.id, assignment.id),
+            isNull(teacherAssignments.cancelledAt),
+          ),
+        )
+        .returning({
+          id: teacherAssignments.id,
+          cancelledAt: teacherAssignments.cancelledAt,
+          cancellationReason: teacherAssignments.cancellationReason,
+        });
+      if (!result?.cancelledAt || !result.cancellationReason)
+        throw Object.assign(new Error('Assignment is already cancelled'), {
+          code: 'TEACHER_ASSIGNMENT_ALREADY_CANCELLED',
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'teacher_assignment.cancel',
+        resourceType: 'teacher_assignment',
+        resourceId: assignment.id,
+        metadata: {
+          startsOn: assignment.startsOn,
+          endsOn: assignment.endsOn,
+          reason: input.reason,
+        },
+      });
+      return {
+        ...result,
+        cancelledAt: result.cancelledAt!,
+        cancellationReason: result.cancellationReason!,
+      };
+    });
+  },
+
+  async archiveTeacherAssignment(input) {
+    return db.transaction(async (transaction) => {
+      const [assignment] = await transaction
+        .select({
+          id: teacherAssignments.id,
+          startsOn: teacherAssignments.startsOn,
+          endsOn: teacherAssignments.endsOn,
+          cancelledAt: teacherAssignments.cancelledAt,
+          archivedAt: teacherAssignments.archivedAt,
+        })
+        .from(teacherAssignments)
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.id, input.assignmentId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      if (!assignment)
+        throw Object.assign(new Error('Assignment not found'), {
+          code: 'TEACHER_ASSIGNMENT_NOT_FOUND',
+        });
+      if (assignment.archivedAt)
+        throw Object.assign(new Error('Assignment is already archived'), {
+          code: 'TEACHER_ASSIGNMENT_ALREADY_ARCHIVED',
+        });
+      const [dateRow] = await transaction
+        .select({ currentDate: sql<string>`CURRENT_DATE::text` })
+        .from(teacherAssignments)
+        .where(eq(teacherAssignments.id, assignment.id))
+        .limit(1);
+      const isHistorical =
+        Boolean(assignment.cancelledAt) ||
+        Boolean(assignment.endsOn && assignment.endsOn <= dateRow.currentDate);
+      if (!isHistorical)
+        throw Object.assign(new Error('Only ended or cancelled assignments can be archived'), {
+          code: 'TEACHER_ASSIGNMENT_NOT_HISTORICAL',
+        });
+      const [result] = await transaction
+        .update(teacherAssignments)
+        .set({ archivedAt: sql`now()`, archivedByUserId: input.actorUserId })
+        .where(
+          and(
+            eq(teacherAssignments.institutionId, input.institutionId),
+            eq(teacherAssignments.id, assignment.id),
+            isNull(teacherAssignments.archivedAt),
+          ),
+        )
+        .returning({ id: teacherAssignments.id, archivedAt: teacherAssignments.archivedAt });
+      if (!result?.archivedAt)
+        throw Object.assign(new Error('Assignment is already archived'), {
+          code: 'TEACHER_ASSIGNMENT_ALREADY_ARCHIVED',
+        });
+      await transaction.insert(auditEvents).values({
+        institutionId: input.institutionId,
+        actorUserId: input.actorUserId,
+        action: 'teacher_assignment.archive',
+        resourceType: 'teacher_assignment',
+        resourceId: assignment.id,
+        metadata: {
+          startsOn: assignment.startsOn,
+          endsOn: assignment.endsOn,
+          cancelledAt: assignment.cancelledAt,
+        },
+      });
+      return { ...result, archivedAt: result.archivedAt! };
     });
   },
 

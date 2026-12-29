@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../../components/dashboard-sidebar';
 import { WorkspaceLoading } from '../../components/workspace-loading';
+import styles from './staff-page.module.css';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 function today() {
@@ -54,6 +55,7 @@ type AcademicSession = {
 };
 type ClassOffering = { id: string; offeringId: string; name: string; sectionsEnabled: boolean };
 type SectionOffering = { id: string; label: string; classId: string; className: string };
+type StaffSection = 'overview' | 'directory' | 'invitations' | 'memberships' | 'assignments';
 type Assignment = {
   id: string;
   staffId: string;
@@ -67,6 +69,9 @@ type Assignment = {
   sectionLabel: string | null;
   startsOn: string;
   endsOn: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  archivedAt: string | null;
 };
 
 async function api<T>(path: string, slug: string, init?: RequestInit): Promise<T> {
@@ -100,6 +105,9 @@ export default function StaffPage() {
   });
   const [membershipReason, setMembershipReason] = useState('');
   const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [assignmentListView, setAssignmentListView] = useState<'current' | 'history'>('current');
+  const [cancellingAssignmentId, setCancellingAssignmentId] = useState('');
+  const [cancellationReason, setCancellationReason] = useState('');
   const [academicSessions, setAcademicSessions] = useState<AcademicSession[]>([]);
   const [classes, setClasses] = useState<ClassOffering[]>([]);
   const [sections, setSections] = useState<SectionOffering[]>([]);
@@ -121,6 +129,8 @@ export default function StaffPage() {
   const [archiveDates, setArchiveDates] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<StaffSection>('overview');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -133,6 +143,7 @@ export default function StaffPage() {
   const canManageMembershipStatus = permissions.includes('membership.status.manage');
   const canRevokeMembership = permissions.includes('membership.revoke');
   const canManageAssignments = permissions.includes('teacher_assignment.manage');
+  const canReadAssignments = permissions.includes('teacher_assignment.read');
   const selectedClass = useMemo(
     () => classes.find((item) => item.offeringId === assignmentForm.classOfferingId),
     [classes, assignmentForm.classOfferingId],
@@ -150,6 +161,57 @@ export default function StaffPage() {
       ),
     );
   }, [staffRows, staffSearch]);
+
+  const conflictingAssignment = useMemo(() => {
+    if (!assignmentForm.staffId || !assignmentForm.classOfferingId || !assignmentForm.startsOn) {
+      return undefined;
+    }
+    const nextSectionId = selectedClass?.sectionsEnabled ? assignmentForm.sectionOfferingId : null;
+    if (selectedClass?.sectionsEnabled && !nextSectionId) return undefined;
+    const nextEnd = assignmentForm.endsOn || '9999-12-31';
+    return assignments.find((assignment) => {
+      if (
+        assignment.cancelledAt ||
+        assignment.staffId !== assignmentForm.staffId ||
+        assignment.classOfferingId !== assignmentForm.classOfferingId ||
+        assignment.sectionOfferingId !== nextSectionId
+      ) {
+        return false;
+      }
+      const existingEnd = assignment.endsOn || '9999-12-31';
+      return assignmentForm.startsOn <= existingEnd && assignment.startsOn <= nextEnd;
+    });
+  }, [
+    assignments,
+    assignmentForm.classOfferingId,
+    assignmentForm.endsOn,
+    assignmentForm.sectionOfferingId,
+    assignmentForm.staffId,
+    assignmentForm.startsOn,
+    selectedClass,
+  ]);
+
+  function assignmentStatus(
+    assignment: Assignment,
+  ): 'Upcoming' | 'Active' | 'Ended' | 'Cancelled' | 'Archived' {
+    if (assignment.archivedAt) return 'Archived';
+    if (assignment.cancelledAt) return 'Cancelled';
+    const currentDate = today();
+    if (assignment.startsOn > currentDate) return 'Upcoming';
+    if (!assignment.endsOn || assignment.endsOn > currentDate) return 'Active';
+    return 'Ended';
+  }
+
+  const visibleAssignments = useMemo(
+    () =>
+      assignments.filter((assignment) => {
+        const status = assignmentStatus(assignment);
+        return assignmentListView === 'current'
+          ? status === 'Active' || status === 'Upcoming'
+          : status === 'Ended' || status === 'Cancelled' || status === 'Archived';
+      }),
+    [assignments, assignmentListView],
+  );
 
   async function reloadStaff(workspaceSlug: string) {
     const rows = await api<StaffRecord[]>('people/staff', workspaceSlug);
@@ -192,8 +254,14 @@ export default function StaffPage() {
         const jobs: Promise<unknown>[] = [];
         if (context.institution.permissions.includes('staff.read'))
           jobs.push(reloadStaff(workspaceSlug));
+        if (
+          context.institution.permissions.includes('membership.read') ||
+          context.institution.permissions.includes('membership.invite')
+        ) {
+          jobs.push(reloadInvitations(workspaceSlug));
+        }
         if (context.institution.permissions.includes('membership.read')) {
-          jobs.push(reloadInvitations(workspaceSlug), reloadMemberships(workspaceSlug));
+          jobs.push(reloadMemberships(workspaceSlug));
         }
         if (context.institution.permissions.includes('staff.create'))
           jobs.push(
@@ -247,6 +315,7 @@ export default function StaffPage() {
         }),
       });
       setStaffForm({ userId: '', fullName: '', designation: '', department: '', phone: '' });
+      setIsCreateFormOpen(false);
       await Promise.all([
         reloadStaff(slug),
         api<AvailableUser[]>('people/available-staff-users', slug).then(setAvailableUsers),
@@ -325,6 +394,15 @@ export default function StaffPage() {
     }
   }
 
+  function prepareMembershipReinvitation(membership: InstitutionMembership) {
+    setInviteForm((current) => ({ ...current, invitedEmail: membership.email }));
+    setActiveSection('invitations');
+    setError('');
+    setSuccess(
+      'Choose the appropriate school role and send a new invitation. Access will return after the invitation is accepted.',
+    );
+  }
+
   async function changeMembershipStatus(
     membership: InstitutionMembership,
     action: 'suspend' | 'reactivate' | 'revoke',
@@ -398,6 +476,12 @@ export default function StaffPage() {
 
   async function createAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (conflictingAssignment) {
+      setError(
+        `${conflictingAssignment.staffName} is already assigned to ${conflictingAssignment.className}${conflictingAssignment.sectionLabel ? ` · Section ${conflictingAssignment.sectionLabel}` : ''} from ${conflictingAssignment.startsOn} to ${conflictingAssignment.endsOn ?? 'an open-ended date'}. Choose a different date range or teaching scope.`,
+      );
+      return;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
@@ -442,6 +526,53 @@ export default function StaffPage() {
     }
   }
 
+  async function cancelAssignment(assignment: Assignment) {
+    const reason = cancellationReason.trim();
+    if (reason.length < 3) {
+      setError('Enter a cancellation reason of at least 3 characters.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api(`people/teacher-assignments/${assignment.id}/cancel`, slug, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      setCancellingAssignmentId('');
+      setCancellationReason('');
+      setAssignmentListView('history');
+      await reloadAssignments(slug);
+      setSuccess('Upcoming teaching assignment cancelled. Its history has been preserved.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to cancel teacher assignment.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function archiveAssignment(assignment: Assignment) {
+    if (
+      !window.confirm(
+        'Archive this teaching assignment? It will remain available in assignment history and audit records.',
+      )
+    )
+      return;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api(`people/teacher-assignments/${assignment.id}/archive`, slug, { method: 'POST' });
+      await reloadAssignments(slug);
+      setSuccess('Teaching assignment archived. It remains available in history.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to archive teacher assignment.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function signOut() {
     try {
       await apiFetch(`${API_URL}/api/v1/auth/logout`, {
@@ -461,7 +592,7 @@ export default function StaffPage() {
       <main className="dashboard-loading">{error || 'No school workspace is available.'}</main>
     );
   return (
-    <main className="dashboard-page">
+    <main className={`dashboard-page ${styles.staffPage}`}>
       <DashboardSidebar
         user={workspace.user}
         institution={workspace.institution}
@@ -486,14 +617,100 @@ export default function StaffPage() {
             </span>
           </div>
         </header>
-        <div className="students-heading">
+        <div className={styles.pageHeading}>
           <div>
             <p className="eyebrow">PEOPLE MANAGEMENT</p>
-            <h2>Staff directory</h2>
-            <p>Link staff to school accounts and assign teachers to classes or sections.</p>
+            <h2>
+              {activeSection === 'overview'
+                ? 'Staff overview'
+                : activeSection === 'directory'
+                  ? 'Staff directory'
+                  : activeSection === 'invitations'
+                    ? 'Staff invitations'
+                    : activeSection === 'memberships'
+                      ? 'School memberships'
+                      : 'Teaching assignments'}
+            </h2>
+            <p>
+              {activeSection === 'overview'
+                ? 'A clear view of your school team, access and teaching responsibilities.'
+                : activeSection === 'directory'
+                  ? 'Manage staff records, account links and employment status.'
+                  : activeSection === 'invitations'
+                    ? 'Invite staff members and track their invitation status.'
+                    : activeSection === 'memberships'
+                      ? 'Review school accounts and manage access according to your permissions.'
+                      : 'Manage teacher assignments across academic sessions, classes and sections.'}
+            </p>
           </div>
-          <span className="fee-card-count">{staffRows.length} staff records</span>
+          <div className={styles.headingActions}>
+            <span className="fee-card-count">{staffRows.length} staff records</span>
+            {activeSection === 'directory' && canCreateStaff ? (
+              <button
+                className={styles.createToggle}
+                type="button"
+                aria-expanded={isCreateFormOpen}
+                aria-controls="staff-create-form-panel"
+                onClick={() => setIsCreateFormOpen((open) => !open)}
+              >
+                <span aria-hidden="true">{isCreateFormOpen ? '−' : '+'}</span>
+                {isCreateFormOpen ? 'Close form' : 'Create staff member'}
+              </button>
+            ) : null}
+          </div>
         </div>
+        <nav className={styles.sectionNav} aria-label="Staff management sections">
+          <button
+            type="button"
+            aria-current={activeSection === 'overview' ? 'page' : undefined}
+            className={activeSection === 'overview' ? styles.activeNav : ''}
+            onClick={() => {
+              setActiveSection('overview');
+              setIsCreateFormOpen(false);
+            }}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            aria-current={activeSection === 'directory' ? 'page' : undefined}
+            className={activeSection === 'directory' ? styles.activeNav : ''}
+            onClick={() => setActiveSection('directory')}
+          >
+            Staff directory
+          </button>
+          {canInviteStaff || canReadMemberships ? (
+            <button
+              type="button"
+              aria-current={activeSection === 'invitations' ? 'page' : undefined}
+              className={activeSection === 'invitations' ? styles.activeNav : ''}
+              onClick={() => setActiveSection('invitations')}
+            >
+              Invitations{' '}
+              <span>{invitations.filter((item) => item.status === 'pending').length || ''}</span>
+            </button>
+          ) : null}
+          {canReadMemberships ? (
+            <button
+              type="button"
+              aria-current={activeSection === 'memberships' ? 'page' : undefined}
+              className={activeSection === 'memberships' ? styles.activeNav : ''}
+              onClick={() => setActiveSection('memberships')}
+            >
+              Memberships
+            </button>
+          ) : null}
+          {canManageAssignments || canReadAssignments ? (
+            <button
+              type="button"
+              aria-current={activeSection === 'assignments' ? 'page' : undefined}
+              className={activeSection === 'assignments' ? styles.activeNav : ''}
+              onClick={() => setActiveSection('assignments')}
+            >
+              Teaching assignments
+            </button>
+          ) : null}
+        </nav>
         {error ? (
           <p className="workspace-error" role="alert">
             {error}
@@ -505,172 +722,268 @@ export default function StaffPage() {
           </p>
         ) : null}
 
-        {canCreateStaff ? (
-          <section className="student-form-card staff-create-panel">
-            <div className="form-card-heading">
+        {activeSection === 'overview' ? (
+          <section className={styles.overviewGrid} aria-label="Staff overview metrics">
+            <article className={styles.overviewCard}>
+              <span>Total staff</span>
+              <strong>{staffRows.length}</strong>
+              <small>All staff records in this school</small>
+            </article>
+            <article className={styles.overviewCard}>
+              <span>Active staff</span>
+              <strong>{staffRows.filter((row) => row.employmentStatus === 'active').length}</strong>
+              <small>Currently active staff records</small>
+            </article>
+            <article className={styles.overviewCard}>
+              <span>Linked accounts</span>
+              <strong>{staffRows.filter((row) => row.userId).length}</strong>
+              <small>Staff connected to school logins</small>
+            </article>
+            <article className={styles.overviewCard}>
+              <span>Pending invitations</span>
+              <strong>{invitations.filter((row) => row.status === 'pending').length}</strong>
+              <small>Awaiting staff acceptance</small>
+            </article>
+            <article className={styles.overviewCard}>
+              <span>School memberships</span>
+              <strong>{memberships.length}</strong>
+              <small>Accounts with school access records</small>
+            </article>
+            <article className={styles.overviewCard}>
+              <span>Active teaching assignments</span>
+              <strong>{assignments.filter((row) => !row.endsOn).length}</strong>
+              <small>Assignments without an end date</small>
+            </article>
+            <article className={styles.overviewActions}>
               <div>
-                <p className="eyebrow">NEW STAFF MEMBER</p>
-                <h3>Create staff record</h3>
+                <p className="eyebrow">QUICK ACTIONS</p>
+                <h3>Manage your team</h3>
+                <p>Jump straight to the task you need to complete.</p>
               </div>
-            </div>
-            <form className="staff-create-form" onSubmit={createStaff}>
-              <label>
-                Full name
-                <input
-                  value={staffForm.fullName}
-                  onChange={(event) => setStaffForm({ ...staffForm, fullName: event.target.value })}
-                  required
-                  minLength={2}
-                  maxLength={180}
-                  placeholder="Teacher full name"
-                />
-              </label>
-              <label>
-                Designation
-                <input
-                  value={staffForm.designation}
-                  onChange={(event) =>
-                    setStaffForm({ ...staffForm, designation: event.target.value })
-                  }
-                  maxLength={100}
-                  placeholder="Class teacher"
-                />
-              </label>
-              <label>
-                Department
-                <input
-                  value={staffForm.department}
-                  onChange={(event) =>
-                    setStaffForm({ ...staffForm, department: event.target.value })
-                  }
-                  maxLength={100}
-                  placeholder="Primary section"
-                />
-              </label>
-              <label>
-                Phone
-                <input
-                  value={staffForm.phone}
-                  onChange={(event) => setStaffForm({ ...staffForm, phone: event.target.value })}
-                  maxLength={32}
-                  placeholder="Optional contact number"
-                />
-              </label>
-              <label className="staff-account-field">
-                Link school account{' '}
-                <span className="optional-label">Required before assigning teaching classes</span>
-                <select
-                  value={staffForm.userId}
-                  onChange={(event) => {
-                    const user = availableUsers.find((row) => row.id === event.target.value);
-                    setStaffForm({
-                      ...staffForm,
-                      userId: event.target.value,
-                      fullName: staffForm.fullName || user?.fullName || '',
-                    });
-                  }}
-                >
-                  <option value="">Create without login account</option>
-                  {availableUsers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.fullName} · {user.email}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button className="primary-action" type="submit" disabled={saving}>
-                {saving ? 'Creating…' : 'Create staff record'}
-              </button>
-            </form>
-          </section>
-        ) : null}
-
-        <section className="student-form-card staff-directory-panel">
-          <div className="form-card-heading">
-            <div>
-              <p className="eyebrow">STAFF</p>
-              <h3>School directory</h3>
-            </div>
-            <span className="fee-card-count">{filteredStaff.length} shown</span>
-          </div>
-          <div className="staff-directory-toolbar">
-            <label htmlFor="staff-directory-search">Search staff</label>
-            <input
-              id="staff-directory-search"
-              type="search"
-              value={staffSearch}
-              onChange={(event) => setStaffSearch(event.target.value)}
-              placeholder="Name, role, department or phone"
-            />
-          </div>
-          {filteredStaff.map((record) => (
-            <article className="staff-directory-row" key={record.id}>
-              <div className="staff-directory-person">
-                <span className="staff-avatar">{record.fullName.slice(0, 1).toUpperCase()}</span>
-                <span>
-                  <strong>{record.fullName}</strong>
-                  <small>
-                    {record.designation ?? 'Staff'}
-                    {record.department ? ` · ${record.department}` : ''}
-                  </small>
-                  <small>
-                    {record.userId ? 'School account linked' : 'No login account linked'}
-                  </small>
-                </span>
-              </div>
-              <div className="staff-directory-actions">
-                <span
-                  className={`student-status ${record.employmentStatus === 'active' ? 'status-active' : 'status-inactive'}`}
-                >
-                  {record.employmentStatus}
-                </span>
-                {canUpdateStaff && !record.userId ? (
-                  <select
-                    aria-label={`Link account for ${record.fullName}`}
-                    defaultValue=""
-                    disabled={saving}
-                    onChange={(event) => void updateStaffUser(record, event.target.value)}
+              <div className={styles.quickActions}>
+                {canCreateStaff ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('directory');
+                      setIsCreateFormOpen(true);
+                    }}
                   >
-                    <option value="">Link account…</option>
-                    {availableUsers.map((user) => (
-                      <option key={user.id} value={user.id}>
-                        {user.email}
-                      </option>
-                    ))}
-                  </select>
+                    + Add staff member
+                  </button>
                 ) : null}
-                {canArchiveStaff && record.employmentStatus === 'active' ? (
-                  <>
-                    <input
-                      aria-label={`Archive effective date for ${record.fullName}`}
-                      type="date"
-                      value={archiveDates[record.id] || today()}
-                      onChange={(event) =>
-                        setArchiveDates((current) => ({
-                          ...current,
-                          [record.id]: event.target.value,
-                        }))
-                      }
-                    />
-                    <button
-                      className="secondary-button"
-                      onClick={() => void archiveStaff(record)}
-                      disabled={saving}
-                    >
-                      Archive
-                    </button>
-                  </>
+                {canInviteStaff ? (
+                  <button type="button" onClick={() => setActiveSection('invitations')}>
+                    Invite staff
+                  </button>
+                ) : null}
+                {canReadMemberships ? (
+                  <button type="button" onClick={() => setActiveSection('memberships')}>
+                    Review memberships
+                  </button>
+                ) : null}
+                {canManageAssignments || canReadAssignments ? (
+                  <button type="button" onClick={() => setActiveSection('assignments')}>
+                    Manage teaching assignments
+                  </button>
                 ) : null}
               </div>
             </article>
-          ))}
-          {!staffRows.length ? <p className="fee-muted">No staff records yet.</p> : null}
-          {staffRows.length > 0 && !filteredStaff.length ? (
-            <p className="fee-muted">No staff members match “{staffSearch}”. Try another search.</p>
-          ) : null}
-        </section>
+          </section>
+        ) : null}
+        {activeSection === 'directory' ? (
+          <>
+            {canCreateStaff && isCreateFormOpen ? (
+              <section
+                id="staff-create-form-panel"
+                className={`student-form-card staff-create-panel ${styles.createPanel}`}
+              >
+                <div className="form-card-heading">
+                  <div>
+                    <p className="eyebrow">NEW STAFF MEMBER</p>
+                    <h3>Create staff record</h3>
+                  </div>
+                </div>
+                <form className="staff-create-form" onSubmit={createStaff}>
+                  <label>
+                    Full name
+                    <input
+                      value={staffForm.fullName}
+                      onChange={(event) =>
+                        setStaffForm({ ...staffForm, fullName: event.target.value })
+                      }
+                      required
+                      minLength={2}
+                      maxLength={180}
+                      placeholder="Teacher full name"
+                    />
+                  </label>
+                  <label>
+                    Designation
+                    <input
+                      value={staffForm.designation}
+                      onChange={(event) =>
+                        setStaffForm({ ...staffForm, designation: event.target.value })
+                      }
+                      maxLength={100}
+                      placeholder="Class teacher"
+                    />
+                  </label>
+                  <label>
+                    Department
+                    <input
+                      value={staffForm.department}
+                      onChange={(event) =>
+                        setStaffForm({ ...staffForm, department: event.target.value })
+                      }
+                      maxLength={100}
+                      placeholder="Primary section"
+                    />
+                  </label>
+                  <label>
+                    Phone
+                    <input
+                      value={staffForm.phone}
+                      onChange={(event) =>
+                        setStaffForm({ ...staffForm, phone: event.target.value })
+                      }
+                      maxLength={32}
+                      placeholder="Optional contact number"
+                    />
+                  </label>
+                  <label className="staff-account-field">
+                    Link school account{' '}
+                    <span className="optional-label">
+                      Required before assigning teaching classes
+                    </span>
+                    <select
+                      value={staffForm.userId}
+                      onChange={(event) => {
+                        const user = availableUsers.find((row) => row.id === event.target.value);
+                        setStaffForm({
+                          ...staffForm,
+                          userId: event.target.value,
+                          fullName: staffForm.fullName || user?.fullName || '',
+                        });
+                      }}
+                    >
+                      <option value="">Create without login account</option>
+                      {availableUsers.map((user) => (
+                        <option key={user.id} value={user.id}>
+                          {user.fullName} · {user.email}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className={styles.formActions}>
+                    <button
+                      className={styles.cancelButton}
+                      type="button"
+                      onClick={() => setIsCreateFormOpen(false)}
+                      disabled={saving}
+                    >
+                      Cancel
+                    </button>
+                    <button className="primary-action" type="submit" disabled={saving}>
+                      {saving ? 'Creating…' : 'Create staff record'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            ) : null}
 
-        {canInviteStaff || canReadMemberships ? (
+            <section className="student-form-card staff-directory-panel">
+              <div className="form-card-heading">
+                <div>
+                  <p className="eyebrow">STAFF</p>
+                  <h3>School directory</h3>
+                </div>
+                <span className="fee-card-count">{filteredStaff.length} shown</span>
+              </div>
+              <div className="staff-directory-toolbar">
+                <label htmlFor="staff-directory-search">Search staff</label>
+                <input
+                  id="staff-directory-search"
+                  type="search"
+                  value={staffSearch}
+                  onChange={(event) => setStaffSearch(event.target.value)}
+                  placeholder="Name, role, department or phone"
+                />
+              </div>
+              {filteredStaff.map((record) => (
+                <article className="staff-directory-row" key={record.id}>
+                  <div className="staff-directory-person">
+                    <span className="staff-avatar">
+                      {record.fullName.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span>
+                      <strong>{record.fullName}</strong>
+                      <small>
+                        {record.designation ?? 'Staff'}
+                        {record.department ? ` · ${record.department}` : ''}
+                      </small>
+                      <small>
+                        {record.userId ? 'School account linked' : 'No login account linked'}
+                      </small>
+                    </span>
+                  </div>
+                  <div className="staff-directory-actions">
+                    <span
+                      className={`student-status ${record.employmentStatus === 'active' ? 'status-active' : 'status-inactive'}`}
+                    >
+                      {record.employmentStatus}
+                    </span>
+                    {canUpdateStaff && !record.userId ? (
+                      <select
+                        aria-label={`Link account for ${record.fullName}`}
+                        defaultValue=""
+                        disabled={saving}
+                        onChange={(event) => void updateStaffUser(record, event.target.value)}
+                      >
+                        <option value="">Link account…</option>
+                        {availableUsers.map((user) => (
+                          <option key={user.id} value={user.id}>
+                            {user.email}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    {canArchiveStaff && record.employmentStatus === 'active' ? (
+                      <>
+                        <input
+                          aria-label={`Archive effective date for ${record.fullName}`}
+                          type="date"
+                          value={archiveDates[record.id] || today()}
+                          onChange={(event) =>
+                            setArchiveDates((current) => ({
+                              ...current,
+                              [record.id]: event.target.value,
+                            }))
+                          }
+                        />
+                        <button
+                          className="secondary-button"
+                          onClick={() => void archiveStaff(record)}
+                          disabled={saving}
+                        >
+                          Archive
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </article>
+              ))}
+              {!staffRows.length ? <p className="fee-muted">No staff records yet.</p> : null}
+              {staffRows.length > 0 && !filteredStaff.length ? (
+                <p className="fee-muted">
+                  No staff members match “{staffSearch}”. Try another search.
+                </p>
+              ) : null}
+            </section>
+          </>
+        ) : null}
+
+        {activeSection === 'invitations' && (canInviteStaff || canReadMemberships) ? (
           <section className="student-form-card staff-directory-panel">
             <div className="form-card-heading">
               <div>
@@ -770,7 +1083,7 @@ export default function StaffPage() {
           </section>
         ) : null}
 
-        {canReadMemberships ? (
+        {activeSection === 'memberships' && canReadMemberships ? (
           <section className="student-form-card staff-directory-panel">
             <div className="form-card-heading">
               <div>
@@ -831,6 +1144,15 @@ export default function StaffPage() {
                         Reactivate
                       </button>
                     ) : null}
+                    {canInviteStaff && membership.status === 'revoked' ? (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => prepareMembershipReinvitation(membership)}
+                      >
+                        Invite again
+                      </button>
+                    ) : null}
                     {canRevokeMembership && membership.status !== 'revoked' ? (
                       <button
                         className="secondary-button"
@@ -849,162 +1171,291 @@ export default function StaffPage() {
           </section>
         ) : null}
 
-        {canManageAssignments ? (
+        {activeSection === 'assignments' && (canManageAssignments || canReadAssignments) ? (
           <section className="student-form-card teacher-assignment-panel">
             <div className="form-card-heading">
               <div>
                 <p className="eyebrow">TEACHING SCOPE</p>
-                <h3>Assign teachers to classes</h3>
+                <h3>Teacher assignments</h3>
               </div>
             </div>
-            <form className="teacher-assignment-form" onSubmit={createAssignment}>
-              <label>
-                Teacher
-                <select
-                  value={assignmentForm.staffId}
-                  onChange={(event) =>
-                    setAssignmentForm({ ...assignmentForm, staffId: event.target.value })
-                  }
-                  required
-                >
-                  <option value="">Select linked teacher</option>
-                  {staffRows
-                    .filter((record) => record.userId && record.employmentStatus === 'active')
-                    .map((record) => (
-                      <option key={record.id} value={record.id}>
-                        {record.fullName}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                Academic session
-                <select
-                  value={sessionId}
-                  onChange={(event) => {
-                    setSessionId(event.target.value);
-                    void loadSessionClasses(slug, event.target.value).catch((cause: unknown) =>
-                      setError(
-                        cause instanceof Error ? cause.message : 'Unable to load class offerings.',
-                      ),
-                    );
-                  }}
-                  required
-                >
-                  <option value="">Select session</option>
-                  {academicSessions.map((session) => (
-                    <option key={session.id} value={session.id}>
-                      {session.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Class
-                <select
-                  value={assignmentForm.classOfferingId}
-                  onChange={(event) =>
-                    setAssignmentForm({
-                      ...assignmentForm,
-                      classOfferingId: event.target.value,
-                      sectionOfferingId: '',
-                    })
-                  }
-                  required
-                >
-                  <option value="">Select class</option>
-                  {classes.map((item) => (
-                    <option key={item.offeringId} value={item.offeringId}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {selectedClass?.sectionsEnabled ? (
+            {canManageAssignments ? (
+              <form className="teacher-assignment-form" onSubmit={createAssignment}>
                 <label>
-                  Section
+                  Teacher
                   <select
-                    value={assignmentForm.sectionOfferingId}
+                    value={assignmentForm.staffId}
                     onChange={(event) =>
-                      setAssignmentForm({
-                        ...assignmentForm,
-                        sectionOfferingId: event.target.value,
-                      })
+                      setAssignmentForm({ ...assignmentForm, staffId: event.target.value })
                     }
                     required
                   >
-                    <option value="">Select section</option>
-                    {filteredSections.map((section) => (
-                      <option key={section.id} value={section.id}>
-                        {section.label}
+                    <option value="">Select linked teacher</option>
+                    {staffRows
+                      .filter((record) => record.userId && record.employmentStatus === 'active')
+                      .map((record) => (
+                        <option key={record.id} value={record.id}>
+                          {record.fullName}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label>
+                  Academic session
+                  <select
+                    value={sessionId}
+                    onChange={(event) => {
+                      setSessionId(event.target.value);
+                      void loadSessionClasses(slug, event.target.value).catch((cause: unknown) =>
+                        setError(
+                          cause instanceof Error
+                            ? cause.message
+                            : 'Unable to load class offerings.',
+                        ),
+                      );
+                    }}
+                    required
+                  >
+                    <option value="">Select session</option>
+                    {academicSessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {session.name}
                       </option>
                     ))}
                   </select>
                 </label>
-              ) : null}
-              <label>
-                Starts on
-                <input
-                  type="date"
-                  value={assignmentForm.startsOn}
-                  onChange={(event) =>
-                    setAssignmentForm({ ...assignmentForm, startsOn: event.target.value })
-                  }
-                  required
-                />
-              </label>
-              <label>
-                Ends on <span className="optional-label">Optional</span>
-                <input
-                  type="date"
-                  value={assignmentForm.endsOn}
-                  onChange={(event) =>
-                    setAssignmentForm({ ...assignmentForm, endsOn: event.target.value })
-                  }
-                />
-              </label>
-              <button
-                className="primary-action"
-                type="submit"
-                disabled={saving || !assignmentForm.staffId || !assignmentForm.classOfferingId}
-              >
-                Create assignment
-              </button>
-            </form>
-            <div className="teacher-assignment-list">
-              {assignments.map((assignment) => (
-                <article className="teacher-assignment-row" key={assignment.id}>
-                  <div>
-                    <strong>{assignment.staffName}</strong>
-                    <small>
-                      {assignment.className}
-                      {assignment.sectionLabel
-                        ? ` · ${assignment.sectionLabel}`
-                        : ' · Whole class'}{' '}
-                      ·{' '}
-                      {academicSessions.find(
-                        (session) => session.id === assignment.academicSessionId,
-                      )?.name ?? 'Academic session'}
-                    </small>
-                    <small>
-                      {assignment.startsOn} – {assignment.endsOn ?? 'No end date'}
-                    </small>
-                  </div>
-                  {!assignment.endsOn ? (
-                    <button
-                      className="secondary-button"
-                      onClick={() => void endAssignment(assignment)}
-                      disabled={saving}
+                <label>
+                  Class
+                  <select
+                    value={assignmentForm.classOfferingId}
+                    onChange={(event) =>
+                      setAssignmentForm({
+                        ...assignmentForm,
+                        classOfferingId: event.target.value,
+                        sectionOfferingId: '',
+                      })
+                    }
+                    required
+                  >
+                    <option value="">Select class</option>
+                    {classes.map((item) => (
+                      <option key={item.offeringId} value={item.offeringId}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedClass?.sectionsEnabled ? (
+                  <label>
+                    Section
+                    <select
+                      value={assignmentForm.sectionOfferingId}
+                      onChange={(event) =>
+                        setAssignmentForm({
+                          ...assignmentForm,
+                          sectionOfferingId: event.target.value,
+                        })
+                      }
+                      required
                     >
-                      End today
-                    </button>
-                  ) : (
-                    <span className="student-status status-inactive">Ended</span>
-                  )}
-                </article>
-              ))}
-              {!assignments.length ? (
-                <p className="fee-muted">No teacher assignments yet.</p>
+                      <option value="">Select section</option>
+                      {filteredSections.map((section) => (
+                        <option key={section.id} value={section.id}>
+                          {section.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <label>
+                  Starts on
+                  <input
+                    type="date"
+                    value={assignmentForm.startsOn}
+                    onChange={(event) =>
+                      setAssignmentForm({ ...assignmentForm, startsOn: event.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Ends on <span className="optional-label">Optional</span>
+                  <input
+                    type="date"
+                    value={assignmentForm.endsOn}
+                    onChange={(event) =>
+                      setAssignmentForm({ ...assignmentForm, endsOn: event.target.value })
+                    }
+                  />
+                </label>
+                {conflictingAssignment ? (
+                  <p className="workspace-error" role="alert" style={{ gridColumn: '1 / -1' }}>
+                    <strong>Assignment already exists.</strong> {conflictingAssignment.staffName} is
+                    assigned to {conflictingAssignment.className}
+                    {conflictingAssignment.sectionLabel
+                      ? ` · Section ${conflictingAssignment.sectionLabel}`
+                      : ''}{' '}
+                    from {conflictingAssignment.startsOn} to{' '}
+                    {conflictingAssignment.endsOn ?? 'an open-ended date'}. Change the teacher,
+                    class, section or dates to avoid an overlap.
+                  </p>
+                ) : null}
+                <button
+                  className="primary-action"
+                  type="submit"
+                  disabled={
+                    saving ||
+                    !assignmentForm.staffId ||
+                    !assignmentForm.classOfferingId ||
+                    Boolean(conflictingAssignment)
+                  }
+                >
+                  Create assignment
+                </button>
+              </form>
+            ) : null}
+            <div
+              className={styles.assignmentHistoryTabs}
+              role="group"
+              aria-label="Assignment list filter"
+            >
+              <button
+                type="button"
+                aria-pressed={assignmentListView === 'current'}
+                className={assignmentListView === 'current' ? styles.assignmentHistoryActive : ''}
+                onClick={() => setAssignmentListView('current')}
+              >
+                Current assignments
+                <span>
+                  {
+                    assignments.filter((item) =>
+                      ['Active', 'Upcoming'].includes(assignmentStatus(item)),
+                    ).length
+                  }
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={assignmentListView === 'history'}
+                className={assignmentListView === 'history' ? styles.assignmentHistoryActive : ''}
+                onClick={() => setAssignmentListView('history')}
+              >
+                History
+                <span>
+                  {
+                    assignments.filter((item) =>
+                      ['Ended', 'Cancelled', 'Archived'].includes(assignmentStatus(item)),
+                    ).length
+                  }
+                </span>
+              </button>
+            </div>
+            <div className="teacher-assignment-list">
+              {visibleAssignments.map((assignment) => {
+                const status = assignmentStatus(assignment);
+                return (
+                  <article className="teacher-assignment-row" key={assignment.id}>
+                    <div>
+                      <strong>{assignment.staffName}</strong>
+                      <small>
+                        {assignment.className}
+                        {assignment.sectionLabel
+                          ? ` · ${assignment.sectionLabel}`
+                          : ' · Whole class'}{' '}
+                        ·{' '}
+                        {academicSessions.find(
+                          (session) => session.id === assignment.academicSessionId,
+                        )?.name ?? 'Academic session'}
+                      </small>
+                      <small>
+                        {assignment.startsOn} – {assignment.endsOn ?? 'No end date'}
+                      </small>
+                      {status === 'Archived' ? (
+                        <small>Archived from the assignment list; retained in history.</small>
+                      ) : null}
+                      {status === 'Cancelled' && assignment.cancellationReason ? (
+                        <small>Cancellation reason: {assignment.cancellationReason}</small>
+                      ) : null}
+                    </div>
+                    {status === 'Active' ? (
+                      <button
+                        className="secondary-button"
+                        onClick={() => void endAssignment(assignment)}
+                        disabled={saving}
+                      >
+                        End today
+                      </button>
+                    ) : status === 'Upcoming' ? (
+                      cancellingAssignmentId === assignment.id ? (
+                        <div className={styles.assignmentCancelForm}>
+                          <label>
+                            Cancellation reason
+                            <input
+                              value={cancellationReason}
+                              maxLength={500}
+                              onChange={(event) => setCancellationReason(event.target.value)}
+                              placeholder="Why is this assignment being cancelled?"
+                            />
+                          </label>
+                          <div>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => {
+                                setCancellingAssignmentId('');
+                                setCancellationReason('');
+                              }}
+                              disabled={saving}
+                            >
+                              Keep assignment
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.assignmentCancelButton}
+                              onClick={() => void cancelAssignment(assignment)}
+                              disabled={saving || cancellationReason.trim().length < 3}
+                            >
+                              {saving ? 'Cancelling…' : 'Confirm cancellation'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          className={styles.assignmentCancelButton}
+                          onClick={() => {
+                            setCancellingAssignmentId(assignment.id);
+                            setCancellationReason('');
+                            setError('');
+                          }}
+                          disabled={saving}
+                        >
+                          Cancel assignment
+                        </button>
+                      )
+                    ) : (
+                      <div className={styles.assignmentHistoryActions}>
+                        <span className="student-status status-inactive">{status}</span>
+                        {status !== 'Archived' ? (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => void archiveAssignment(assignment)}
+                            disabled={saving}
+                          >
+                            Archive
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+              {!visibleAssignments.length ? (
+                <p className="fee-muted">
+                  {assignmentListView === 'current'
+                    ? 'No active or upcoming teacher assignments.'
+                    : 'No ended, cancelled or archived assignments in the history yet.'}
+                </p>
               ) : null}
             </div>
           </section>

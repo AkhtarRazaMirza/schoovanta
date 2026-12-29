@@ -218,6 +218,15 @@ function createMockPeopleRepository(): PeopleRepository {
       id: input.assignmentId,
       endsOn: input.endsOn,
     })),
+    cancelTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      cancelledAt: new Date('2026-12-29T10:00:00.000Z'),
+      cancellationReason: input.reason,
+    })),
+    archiveTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      archivedAt: new Date('2026-12-29T10:00:00.000Z'),
+    })),
     createStudent: vi.fn(async () => {
       throw new Error('Not used in staff tests');
     }),
@@ -445,6 +454,66 @@ describe('staff and teacher assignment unit-level authorization and tenant conte
       });
     expect(assignmentOverlap.status).toBe(409);
     expect(assignmentOverlap.body.error.code).toBe('TEACHER_ASSIGNMENT_OVERLAP');
+  });
+
+  it('cancels only upcoming teacher assignments through the authorized school route', async () => {
+    const cookie = `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`;
+    const cancelled = await request(app)
+      .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/cancel`)
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ reason: 'Teacher availability changed' });
+
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data).toMatchObject({
+      id: UUID_ASSIGNMENT,
+      cancellationReason: 'Teacher availability changed',
+    });
+    expect(peopleRepo.cancelTeacherAssignment).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-principal',
+      assignmentId: UUID_ASSIGNMENT,
+      reason: 'Teacher availability changed',
+    });
+
+    const invalidReason = await request(app)
+      .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/cancel`)
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ reason: 'no' });
+    expect(invalidReason.status).toBe(400);
+    expect(peopleRepo.cancelTeacherAssignment).toHaveBeenCalledTimes(1);
+
+    const teacherCookie = `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`;
+    const forbidden = await request(app)
+      .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/cancel`)
+      .set('Cookie', teacherCookie)
+      .set('x-institution-slug', 'school-alpha')
+      .send({ reason: 'Teacher unavailable' });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('archives historical teacher assignments while preserving history access', async () => {
+    const cookie = `schoovanta_access=${signAccessToken('user-alpha-principal', 'sess-alpha-principal')}`;
+    const archived = await request(app)
+      .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/archive`)
+      .set('Cookie', cookie)
+      .set('x-institution-slug', 'school-alpha');
+    expect(archived.status).toBe(200);
+    expect(archived.body.data).toMatchObject({ id: UUID_ASSIGNMENT });
+    expect(peopleRepo.archiveTeacherAssignment).toHaveBeenCalledWith({
+      institutionId: 'inst-alpha',
+      actorUserId: 'user-alpha-principal',
+      assignmentId: UUID_ASSIGNMENT,
+    });
+
+    const teacherCookie = `schoovanta_access=${signAccessToken('user-alpha-teacher', 'sess-alpha-teacher')}`;
+    const forbidden = await request(app)
+      .post(`/api/v1/people/teacher-assignments/${UUID_ASSIGNMENT}/archive`)
+      .set('Cookie', teacherCookie)
+      .set('x-institution-slug', 'school-alpha');
+    expect(forbidden.status).toBe(403);
   });
 
   it('lists and revokes only invitations within the authenticated institution', async () => {

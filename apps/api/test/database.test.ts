@@ -19,6 +19,44 @@ describe('PostgreSQL database connection', () => {
     expect(result.rows[0]).toMatchObject({ value: 1 });
   });
 
+  it('installs cancellation-aware teacher assignment history and overlap protection', async () => {
+    const result = await db.execute(sql`
+      SELECT
+        pg_get_constraintdef(c.oid) AS definition,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'teacher_assignments'
+            AND column_name = 'cancelled_at'
+        ) AS has_cancelled_at,
+        EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'teacher_assignments' AND column_name = 'archived_at'
+        ) AS has_archived_at,
+        EXISTS (
+          SELECT 1
+          FROM pg_trigger
+          WHERE tgname = 'teacher_assignment_canceller_membership_guard'
+            AND NOT tgisinternal
+        ) AS has_canceller_membership_guard,
+        EXISTS (
+          SELECT 1 FROM pg_trigger WHERE tgname = 'teacher_assignment_archiver_membership_guard' AND NOT tgisinternal
+        ) AS has_archiver_membership_guard
+      FROM pg_constraint c
+      WHERE c.conname = 'teacher_assignment_no_overlapping_same_teacher_scope'
+    `);
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({
+      has_cancelled_at: true,
+      has_canceller_membership_guard: true,
+      has_archived_at: true,
+      has_archiver_membership_guard: true,
+    });
+    expect(String(result.rows[0]?.definition)).toContain('cancelled_at IS NULL');
+  });
+
   it('allows institution-scoped platform audit events without a support grant', async () => {
     const scopeCheck = getTableConfig(platformAuditEvents).checks.find(
       (constraint) => constraint.name === 'platform_audit_support_grant_requires_institution_check',
@@ -4496,15 +4534,42 @@ describe('Day 10 PG 17 Classes, Offerings, Sections & Historical Integrity', () 
       expect(dupSec.status).toBe(409);
 
       // 4. Teacher assignment historical integrity blocks section label edit and section-mode change
-      await db.insert(teacherAssignments).values({
-        institutionId: instA.id,
-        staffId: staffA.id,
-        classOfferingId: off1Y1Id,
-        sectionOfferingId: secY1.body.data.id,
-        sectionsEnabled: true,
-        startsOn: '2027-04-01',
-        createdByUserId: ownerA.id,
+      const [upcomingAssignment] = await db
+        .insert(teacherAssignments)
+        .values({
+          institutionId: instA.id,
+          staffId: staffA.id,
+          classOfferingId: off1Y1Id,
+          sectionOfferingId: secY1.body.data.id,
+          sectionsEnabled: true,
+          startsOn: '2027-04-01',
+          createdByUserId: ownerA.id,
+        })
+        .returning({ id: teacherAssignments.id });
+
+      const cancellation = await request(app)
+        .post(`/api/v1/people/teacher-assignments/${upcomingAssignment.id}/cancel`)
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({ reason: 'Teacher schedule changed' });
+      expect(cancellation.status).toBe(200);
+      expect(cancellation.body.data).toMatchObject({
+        id: upcomingAssignment.id,
+        cancellationReason: 'Teacher schedule changed',
       });
+      expect(cancellation.body.data.cancelledAt).toBeTruthy();
+
+      const replacementAssignment = await request(app)
+        .post('/api/v1/people/teacher-assignments')
+        .set('Cookie', cookieA)
+        .set(mutHeaders)
+        .send({
+          staffId: staffA.id,
+          classOfferingId: off1Y1Id,
+          sectionOfferingId: secY1.body.data.id,
+          startsOn: '2027-04-01',
+        });
+      expect(replacementAssignment.status).toBe(201);
 
       const blockedSecEdit = await request(app)
         .patch(`/api/v1/school/sections/${secY1.body.data.id}`)
