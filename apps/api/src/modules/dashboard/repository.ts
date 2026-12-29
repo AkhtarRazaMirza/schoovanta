@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { db } from '../../config/db.js';
 import {
   academicSessions,
@@ -13,9 +13,15 @@ import {
   studentEnrollments,
   studentPlacements,
   students,
+  sectionOfferings,
   users,
 } from '../../db/schema.js';
-import type { SchoolOwnerDashboardRepository, SchoolOwnerDashboardSummary } from './types.js';
+import type {
+  PrincipalDashboardRepository,
+  PrincipalDashboardSummary,
+  SchoolOwnerDashboardRepository,
+  SchoolOwnerDashboardSummary,
+} from './types.js';
 
 function safeInteger(value: unknown): number {
   const result = Number(value ?? 0);
@@ -272,6 +278,159 @@ export const schoolOwnerDashboardRepository: SchoolOwnerDashboardRepository = {
       attendance,
       fees,
       recentActivity,
+    };
+  },
+};
+
+function shiftIsoDate(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export const principalDashboardRepository: PrincipalDashboardRepository = {
+  async getSummary({ institutionId, today }): Promise<PrincipalDashboardSummary> {
+    const base = await schoolOwnerDashboardRepository.getSummary({ institutionId, today });
+    const sessionId = base.academicSession?.id;
+
+    let sections: PrincipalDashboardSummary['sections'] = null;
+    let attendanceTrend: PrincipalDashboardSummary['attendanceTrend'] = null;
+    let todayRegisters: PrincipalDashboardSummary['todayRegisters'] = null;
+    let classDistribution: PrincipalDashboardSummary['classDistribution'] = null;
+
+    if (sessionId) {
+      const [sectionRow] = await db
+        .select({ total: count() })
+        .from(sectionOfferings)
+        .where(
+          and(
+            eq(sectionOfferings.institutionId, institutionId),
+            eq(sectionOfferings.academicSessionId, sessionId),
+          ),
+        );
+      sections = { total: safeInteger(sectionRow?.total) };
+
+      const [registerRows, trendRows, distributionRows] = await Promise.all([
+        db
+          .select({
+            id: attendanceSessions.id,
+            className: schoolClasses.name,
+            sectionLabel: sectionOfferings.label,
+            status: attendanceSessions.status,
+          })
+          .from(attendanceSessions)
+          .innerJoin(
+            schoolClasses,
+            and(
+              eq(schoolClasses.institutionId, attendanceSessions.institutionId),
+              eq(schoolClasses.id, attendanceSessions.schoolClassId),
+            ),
+          )
+          .leftJoin(
+            sectionOfferings,
+            and(
+              eq(sectionOfferings.institutionId, attendanceSessions.institutionId),
+              eq(sectionOfferings.id, attendanceSessions.sectionOfferingId),
+            ),
+          )
+          .where(
+            and(
+              eq(attendanceSessions.institutionId, institutionId),
+              eq(attendanceSessions.academicSessionId, sessionId),
+              eq(attendanceSessions.attendanceDate, today),
+              ne(attendanceSessions.status, 'cancelled'),
+            ),
+          )
+          .orderBy(asc(schoolClasses.sortOrder), asc(sectionOfferings.label))
+          .limit(6),
+        db
+          .select({
+            date: attendanceSessions.attendanceDate,
+            present: sql<number>`COUNT(*) FILTER (WHERE ${attendanceRecords.status} = 'present')::int`,
+            absent: sql<number>`COUNT(*) FILTER (WHERE ${attendanceRecords.status} = 'absent')::int`,
+            leave: sql<number>`COUNT(*) FILTER (WHERE ${attendanceRecords.status} = 'leave')::int`,
+            excused: sql<number>`COUNT(*) FILTER (WHERE ${attendanceRecords.status} = 'excused')::int`,
+            halfDay: sql<number>`COUNT(*) FILTER (WHERE ${attendanceRecords.status} = 'half_day')::int`,
+          })
+          .from(attendanceRecords)
+          .innerJoin(
+            attendanceSessions,
+            and(
+              eq(attendanceSessions.institutionId, attendanceRecords.institutionId),
+              eq(attendanceSessions.id, attendanceRecords.attendanceSessionId),
+            ),
+          )
+          .where(
+            and(
+              eq(attendanceRecords.institutionId, institutionId),
+              eq(attendanceRecords.academicSessionId, sessionId),
+              gte(attendanceSessions.attendanceDate, shiftIsoDate(today, -6)),
+              lte(attendanceSessions.attendanceDate, today),
+              eq(attendanceSessions.status, 'submitted'),
+            ),
+          )
+          .groupBy(attendanceSessions.attendanceDate)
+          .orderBy(attendanceSessions.attendanceDate),
+        db
+          .select({
+            className: schoolClasses.name,
+            students: count(),
+          })
+          .from(studentEnrollments)
+          .innerJoin(
+            students,
+            and(
+              eq(students.institutionId, studentEnrollments.institutionId),
+              eq(students.id, studentEnrollments.studentId),
+              eq(students.status, 'active'),
+            ),
+          )
+          .innerJoin(
+            schoolClasses,
+            and(
+              eq(schoolClasses.institutionId, studentEnrollments.institutionId),
+              eq(schoolClasses.id, studentEnrollments.schoolClassId),
+              eq(schoolClasses.isActive, true),
+            ),
+          )
+          .where(
+            and(
+              eq(studentEnrollments.institutionId, institutionId),
+              eq(studentEnrollments.academicSessionId, sessionId),
+              eq(studentEnrollments.status, 'active'),
+              lte(studentEnrollments.startsOn, today),
+              or(isNull(studentEnrollments.endsOn), gte(studentEnrollments.endsOn, today)),
+            ),
+          )
+          .groupBy(schoolClasses.id, schoolClasses.name, schoolClasses.sortOrder)
+          .orderBy(sql`COUNT(*) DESC`, asc(schoolClasses.sortOrder))
+          .limit(5),
+      ]);
+
+      todayRegisters = registerRows.map((row) => ({
+        ...row,
+        status: row.status as 'draft' | 'submitted' | 'reopened',
+      }));
+      attendanceTrend = trendRows.map((row) => ({
+        date: row.date,
+        present: safeInteger(row.present),
+        absent: safeInteger(row.absent),
+        leave: safeInteger(row.leave),
+        excused: safeInteger(row.excused),
+        halfDay: safeInteger(row.halfDay),
+      }));
+      classDistribution = distributionRows.map((row) => ({
+        className: row.className,
+        students: safeInteger(row.students),
+      }));
+    }
+
+    return {
+      ...base,
+      sections,
+      attendanceTrend,
+      todayRegisters,
+      classDistribution,
     };
   },
 };
