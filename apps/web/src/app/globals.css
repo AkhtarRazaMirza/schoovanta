@@ -13,6 +13,7 @@
   --paper-muted: #b9c3b8;
   --line: rgb(207 224 204 / 12%);
   --danger: #f1a29a;
+  --form-validation-color: #b64b43;
   font-family: Arial, Helvetica, sans-serif;
 }
 
@@ -6005,4 +6006,41 @@ textarea {
   .platform-service-card {
     min-width: 0;
   }
+}
+
+/* Shared, accessible validation feedback for every application form. */
+.schoovanta-form-error-summary {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 12px 15px;
+  border: 1px solid rgb(190 91 82 / 42%);
+  border-radius: 9px;
+  background: rgb(190 91 82 / 10%);
+  color: var(--form-validation-color, #b64b43);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+.schoovanta-form-error-summary ul {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 19px;
+}
+.schoovanta-field-error {
+  display: block;
+  margin: 5px 0 9px;
+  color: var(--form-validation-color, #b64b43);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.schoovanta-invalid-field {
+  border-color: #c96e64 !important;
+  outline-color: #c96e64 !important;
+  box-shadow: 0 0 0 3px rgb(201 110 100 / 14%) !important;
+}
+
+:root[data-theme='dark'] {
+  --form-validation-color: #f1a29a;
 }

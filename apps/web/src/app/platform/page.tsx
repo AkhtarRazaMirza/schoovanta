@@ -1350,11 +1350,15 @@ export default function PlatformOwnerHomePage() {
 
         {schoolRequestAction ? (
           <div className="platform-modal-backdrop" role="presentation">
-            <section
+            <form
               className="platform-action-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="school-request-action-title"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitSchoolRequestAction();
+              }}
             >
               <div className="platform-panel-heading">
                 <div>
@@ -1390,6 +1394,7 @@ export default function PlatformOwnerHomePage() {
                   </label>
                   <input
                     id="school-request-slug"
+                    required={schoolRequestAction?.action === 'approve'}
                     value={schoolRequestSlug}
                     onChange={(event) =>
                       setSchoolRequestSlug(
@@ -1401,6 +1406,9 @@ export default function PlatformOwnerHomePage() {
                       )
                     }
                     maxLength={100}
+
+                    minLength={2}
+                    pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
                   />
                 </>
               ) : null}
@@ -1411,10 +1419,13 @@ export default function PlatformOwnerHomePage() {
                   </label>
                   <textarea
                     id="school-request-reason"
+                    required={schoolRequestAction?.action === 'reject'}
                     value={schoolRequestReason}
                     onChange={(event) => setSchoolRequestReason(event.target.value)}
                     maxLength={500}
                     rows={3}
+
+                    minLength={3}
                   />
                 </>
               ) : null}
@@ -1423,6 +1434,8 @@ export default function PlatformOwnerHomePage() {
               </label>
               <input
                 id="school-request-totp"
+                required
+                pattern="[0-9]{6}"
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
@@ -1445,12 +1458,7 @@ export default function PlatformOwnerHomePage() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={schoolRequestBusy}
-                  onClick={() => void submitSchoolRequestAction()}
-                >
+                <button type="submit" className="primary" disabled={schoolRequestBusy}>
                   {schoolRequestBusy
                     ? 'Submitting…'
                     : schoolRequestAction.action === 'review'
@@ -1460,17 +1468,21 @@ export default function PlatformOwnerHomePage() {
                         : 'Verify and reject'}
                 </button>
               </div>
-            </section>
+            </form>
           </div>
         ) : null}
 
         {showOnboarding ? (
           <div className="platform-modal-backdrop" role="presentation">
-            <section
+            <form
               className="platform-action-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="platform-onboarding-title"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitInstitutionOnboarding();
+              }}
             >
               <div className="platform-panel-heading">
                 <div>
@@ -1496,6 +1508,7 @@ export default function PlatformOwnerHomePage() {
               </label>
               <input
                 id="platform-school-name"
+                required
                 value={schoolName}
                 onChange={(event) => {
                   const next = event.target.value;
@@ -1511,12 +1524,15 @@ export default function PlatformOwnerHomePage() {
                 }}
                 maxLength={180}
                 placeholder="Example Public School"
+
+                minLength={2}
               />
               <label className="platform-field-label" htmlFor="platform-school-slug">
                 School URL slug
               </label>
               <input
                 id="platform-school-slug"
+                required
                 value={schoolSlug}
                 onChange={(event) =>
                   setSchoolSlug(
@@ -1529,12 +1545,16 @@ export default function PlatformOwnerHomePage() {
                 }
                 maxLength={100}
                 placeholder="example-public-school"
+
+                minLength={2}
+                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
               />
               <label className="platform-field-label" htmlFor="platform-owner-one">
                 First School Owner email
               </label>
               <input
                 id="platform-owner-one"
+                required
                 type="email"
                 autoComplete="email"
                 value={ownerEmailOne}
@@ -1559,6 +1579,8 @@ export default function PlatformOwnerHomePage() {
               </label>
               <input
                 id="platform-onboarding-totp"
+                required
+                pattern="[0-9]{6}"
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
@@ -1586,16 +1608,11 @@ export default function PlatformOwnerHomePage() {
                 >
                   Close
                 </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={onboardingBusy}
-                  onClick={() => void submitInstitutionOnboarding()}
-                >
+                <button type="submit" className="primary" disabled={onboardingBusy}>
                   {onboardingBusy ? 'Creating…' : 'Verify and create institution'}
                 </button>
               </div>
-            </section>
+            </form>
           </div>
         ) : null}
 
@@ -1608,11 +1625,15 @@ export default function PlatformOwnerHomePage() {
                 setNotificationAction(null);
             }}
           >
-            <section
+            <form
               className="platform-action-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="platform-notification-retry-title"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void retrySecurityNotification();
+              }}
             >
               <div className="platform-panel-heading">
                 <div>
@@ -1641,6 +1662,8 @@ export default function PlatformOwnerHomePage() {
               </label>
               <input
                 id="platform-notification-totp"
+                required
+                pattern="[0-9]{6}"
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
@@ -1663,26 +1686,25 @@ export default function PlatformOwnerHomePage() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={notificationActionBusy}
-                  onClick={() => void retrySecurityNotification()}
-                >
+                <button type="submit" className="primary" disabled={notificationActionBusy}>
                   {notificationActionBusy ? 'Scheduling…' : 'Verify and retry'}
                 </button>
               </div>
-            </section>
+            </form>
           </div>
         ) : null}
 
         {supportAction ? (
           <div className="platform-modal-backdrop" role="presentation">
-            <section
+            <form
               className="platform-action-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="platform-support-action-title"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitSupportGrantAction();
+              }}
             >
               <div className="platform-panel-heading">
                 <div>
@@ -1717,6 +1739,7 @@ export default function PlatformOwnerHomePage() {
                   </label>
                   <input
                     id="platform-support-duration"
+                    required={supportAction?.action === 'approve'}
                     type="number"
                     min={1}
                     max={120}
@@ -1732,11 +1755,14 @@ export default function PlatformOwnerHomePage() {
                   </label>
                   <textarea
                     id="platform-support-reason"
+                    required={supportAction?.action === 'revoke'}
                     rows={3}
                     maxLength={500}
                     value={supportReason}
                     onChange={(event) => setSupportReason(event.target.value)}
                     placeholder="Explain why this support grant is being revoked…"
+
+                    minLength={5}
                   />
                 </>
               )}
@@ -1745,6 +1771,8 @@ export default function PlatformOwnerHomePage() {
               </label>
               <input
                 id="platform-support-totp"
+                required
+                pattern="[0-9]{6}"
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
@@ -1768,10 +1796,9 @@ export default function PlatformOwnerHomePage() {
                   Cancel
                 </button>
                 <button
-                  type="button"
+                  type="submit"
                   className={supportAction.action === 'approve' ? 'primary' : 'danger'}
                   disabled={supportActionBusy}
-                  onClick={() => void submitSupportGrantAction()}
                 >
                   {supportActionBusy
                     ? 'Processing…'
@@ -1780,7 +1807,7 @@ export default function PlatformOwnerHomePage() {
                       : 'Verify and revoke'}
                 </button>
               </div>
-            </section>
+            </form>
           </div>
         ) : null}
 
@@ -1792,11 +1819,15 @@ export default function PlatformOwnerHomePage() {
               if (event.target === event.currentTarget && !actionBusy) setInstitutionAction(null);
             }}
           >
-            <section
+            <form
               className="platform-action-dialog"
               role="dialog"
               aria-modal="true"
               aria-labelledby="platform-action-title"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitInstitutionAction();
+              }}
             >
               <div className="platform-panel-heading">
                 <div>
@@ -1830,11 +1861,14 @@ export default function PlatformOwnerHomePage() {
               </label>
               <textarea
                 id="platform-action-reason"
+                required
                 value={actionReason}
                 onChange={(event) => setActionReason(event.target.value)}
                 rows={3}
                 maxLength={500}
                 placeholder="Describe the operational or security reason…"
+
+                minLength={5}
               />
               {institutionAction.action === 'restore' ? (
                 <>
@@ -1843,6 +1877,8 @@ export default function PlatformOwnerHomePage() {
                   </label>
                   <input
                     id="platform-action-totp"
+                    required={institutionAction?.action === 'restore'}
+                    pattern="[0-9]{6}"
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     maxLength={6}
@@ -1868,10 +1904,9 @@ export default function PlatformOwnerHomePage() {
                   Cancel
                 </button>
                 <button
-                  type="button"
+                  type="submit"
                   className={institutionAction.action === 'suspend' ? 'danger' : 'primary'}
                   disabled={actionBusy}
-                  onClick={() => void submitInstitutionAction()}
                 >
                   {actionBusy
                     ? 'Processing…'
@@ -1880,7 +1915,7 @@ export default function PlatformOwnerHomePage() {
                       : 'Verify and restore'}
                 </button>
               </div>
-            </section>
+            </form>
           </div>
         ) : null}
 
