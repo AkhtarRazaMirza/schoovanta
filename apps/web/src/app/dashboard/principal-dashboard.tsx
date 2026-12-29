@@ -20,40 +20,45 @@ type PrincipalContext = {
   };
 };
 
-type ApiEnvelope<T> = { data?: T; meta?: { total?: number }; error?: { message?: string } };
-type AcademicSession = {
-  id: string;
-  name: string;
-  status: string;
-  startsOn: string;
-  endsOn: string;
-};
-type SchoolClass = { id: string; name: string; isActive: boolean; offeringId: string | null };
-type StaffMember = {
-  id: string;
-  fullName: string;
-  employmentStatus: string;
-  designation: string | null;
-};
-type AttendanceSession = {
-  id: string;
-  className: string;
-  sectionLabel: string | null;
-  status: 'draft' | 'submitted' | 'reopened';
-  summary?: { total: number; present: number; absent: number };
-};
-
+type ApiEnvelope<T> = { data?: T; error?: { message?: string } };
 type OverviewData = {
-  sessionName: string;
-  studentCount: number | null;
-  staffCount: number | null;
-  classCount: number | null;
-  attendance: AttendanceSession[] | null;
-  feeSummary: {
-    totalChargedPaise: number;
-    totalCollectedPaise: number;
-    outstandingPaise: number;
-  } | null;
+  academicSession: { id: string; name: string; startsOn: string; endsOn: string } | null;
+  students: { total: number };
+  staff: { active: number };
+  academics: { classes: number };
+  attendance: {
+    roster: number;
+    present: number;
+    absent: number;
+    leave: number;
+    excused: number;
+    unmarked: number;
+    registers: { total: number; submitted: number; draft: number; reopened: number };
+  };
+  fees: { totalChargedPaise: number; totalCollectedPaise: number; outstandingPaise: number } | null;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    resourceType: string;
+    actorName: string | null;
+    createdAt: string;
+  }>;
+  sections: { total: number } | null;
+  attendanceTrend: Array<{
+    date: string;
+    present: number;
+    absent: number;
+    leave: number;
+    excused: number;
+    halfDay: number;
+  }> | null;
+  todayRegisters: Array<{
+    id: string;
+    className: string;
+    sectionLabel: string | null;
+    status: 'draft' | 'submitted' | 'reopened';
+  }> | null;
+  classDistribution: Array<{ className: string; students: number }> | null;
 };
 
 function formatInrCompact(paise: number) {
@@ -62,17 +67,6 @@ function formatInrCompact(paise: number) {
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(paise / 100);
-}
-
-function localDate(timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timeZone || 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
-  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 function formatToday(timeZone: string) {
@@ -96,6 +90,36 @@ async function request<T>(path: string, slug: string): Promise<ApiEnvelope<T>> {
   return result;
 }
 
+function activityText(action: string) {
+  const labels: Record<string, string> = {
+    'student.admit': 'Student admission recorded',
+    'student.update': 'Student record updated',
+    'student.promote': 'Student promoted',
+    'student.withdraw': 'Student withdrawal recorded',
+    'staff.create': 'Staff member added',
+    'staff.update': 'Staff record updated',
+    'staff.archive': 'Staff member archived',
+    'people.staff.invited': 'Staff invitation sent',
+    'fees.charge.created': 'Fee charge created',
+    'fees.payment.recorded': 'Fee payment recorded',
+    'attendance.session.submit': 'Attendance register submitted',
+    'attendance.session.reopen': 'Attendance register reopened',
+  };
+  return labels[action] ?? 'School activity recorded';
+}
+
+function relativeLabel(value: string) {
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return 'Recently';
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+}
+
 export function PrincipalDashboard({
   context,
   onSignOut,
@@ -103,14 +127,7 @@ export function PrincipalDashboard({
   context: PrincipalContext;
   onSignOut: () => Promise<void>;
 }) {
-  const [overview, setOverview] = useState<OverviewData>({
-    sessionName: '',
-    studentCount: null,
-    staffCount: null,
-    classCount: null,
-    attendance: null,
-    feeSummary: null,
-  });
+  const [overview, setOverview] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const { theme } = useTheme();
@@ -130,119 +147,29 @@ export function PrincipalDashboard({
       setLoading(false);
       return;
     }
-
     setLoading(true);
     setError('');
-    const next: OverviewData = {
-      sessionName: '',
-      studentCount: null,
-      staffCount: null,
-      classCount: null,
-      attendance: null,
-      feeSummary: null,
-    };
-    const issues: string[] = [];
-
-    const [sessionsResult, staffResult, attendanceResult] = await Promise.allSettled([
-      request<AcademicSession[]>('school/academic-sessions', slug),
-      canReadStaff ? request<StaffMember[]>('people/staff', slug) : Promise.resolve(null),
-      canReadAttendance
-        ? request<AttendanceSession[]>(
-            `attendance/sessions?date=${localDate(context.institution.timezone)}`,
-            slug,
-          )
-        : Promise.resolve(null),
-    ]);
-
-    let activeSession: AcademicSession | undefined;
-    if (sessionsResult.status === 'fulfilled' && sessionsResult.value?.data) {
-      const sessions = sessionsResult.value.data;
-      activeSession = sessions.find((session) => session.status === 'active') ?? sessions[0];
-      next.sessionName = activeSession?.name ?? '';
-    } else {
-      issues.push('academic session');
+    try {
+      const result = await request<OverviewData>('dashboard/principal', slug);
+      if (!result.data) throw new Error('The Principal overview returned no data.');
+      setOverview(result.data);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to load school overview.');
+    } finally {
+      setLoading(false);
     }
-
-    if (staffResult.status === 'fulfilled' && staffResult.value?.data) {
-      next.staffCount = staffResult.value.data.filter(
-        (member) => member.employmentStatus === 'active',
-      ).length;
-    } else if (canReadStaff) {
-      issues.push('staff');
-    }
-
-    if (attendanceResult.status === 'fulfilled' && attendanceResult.value?.data) {
-      next.attendance = attendanceResult.value.data;
-    } else if (canReadAttendance) {
-      issues.push('attendance');
-    }
-
-    if (activeSession && canReadStudents) {
-      try {
-        const studentsResult = await request<unknown[]>(
-          `people/students?academicSessionId=${encodeURIComponent(activeSession.id)}&page=1&pageSize=1`,
-          slug,
-        );
-        next.studentCount = studentsResult.meta?.total ?? null;
-      } catch {
-        issues.push('student enrolment');
-      }
-    }
-
-    if (activeSession && canReadClasses) {
-      try {
-        const classesResult = await request<SchoolClass[]>(
-          `school/classes?academicSessionId=${encodeURIComponent(activeSession.id)}`,
-          slug,
-        );
-        next.classCount = new Set(
-          (classesResult.data ?? [])
-            .filter((item) => item.isActive && item.offeringId)
-            .map((item) => item.id),
-        ).size;
-      } catch {
-        issues.push('class structure');
-      }
-    }
-
-    if (activeSession && canReadFees) {
-      try {
-        const feeResult = await request<{
-          totalChargedPaise: number;
-          totalCollectedPaise: number;
-          outstandingPaise: number;
-        }>(`fees/summary?academicSessionId=${encodeURIComponent(activeSession.id)}`, slug);
-        next.feeSummary = feeResult.data ?? null;
-      } catch {
-        issues.push('fee summary');
-      }
-    }
-
-    setOverview(next);
-    setError(
-      issues.length
-        ? `Some information could not be refreshed (${issues.join(', ')}). Available figures are still shown.`
-        : '',
-    );
-    setLoading(false);
-  }, [
-    canReadAttendance,
-    canReadClasses,
-    canReadFees,
-    canReadStaff,
-    canReadStudents,
-    context.institution.timezone,
-  ]);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(loadOverview);
   }, [loadOverview]);
 
-  const attendance = overview.attendance ?? [];
-  const submittedCount = attendance.filter((item) => item.status === 'submitted').length;
-  const draftCount = attendance.filter((item) => item.status === 'draft').length;
-  const reopenedCount = attendance.filter((item) => item.status === 'reopened').length;
+  const attendance = overview?.todayRegisters ?? [];
+  const submittedCount = overview?.attendance.registers.submitted ?? 0;
+  const draftCount = overview?.attendance.registers.draft ?? 0;
+  const reopenedCount = overview?.attendance.registers.reopened ?? 0;
   const outstandingCount = draftCount + reopenedCount;
+  const trend = overview?.attendanceTrend ?? [];
 
   return (
     <main className={`dashboard-page ${styles.shell}`} data-theme={theme}>
@@ -260,8 +187,8 @@ export function PrincipalDashboard({
             <h1>Principal overview</h1>
           </div>
           <div className={styles.topbarMeta}>
-            {overview.sessionName ? (
-              <span className={styles.sessionChip}>{overview.sessionName}</span>
+            {overview?.academicSession ? (
+              <span className={styles.sessionChip}>{overview.academicSession.name}</span>
             ) : null}
             <span className={styles.roleChip}>Principal workspace</span>
           </div>
@@ -311,9 +238,9 @@ export function PrincipalDashboard({
                 <span>ENROLMENT</span>
               </div>
               <strong className={styles.metricValue}>
-                {loading && overview.studentCount === null
+                {loading && !overview
                   ? '—'
-                  : (overview.studentCount?.toLocaleString('en-IN') ?? '—')}
+                  : (overview?.students.total.toLocaleString('en-IN') ?? '—')}
               </strong>
               <span className={styles.metricCaption}>Students in the current academic session</span>
               <a href="/dashboard/students" className={styles.metricLink}>
@@ -328,9 +255,9 @@ export function PrincipalDashboard({
                 <span>PEOPLE</span>
               </div>
               <strong className={styles.metricValue}>
-                {loading && overview.staffCount === null
+                {loading && !overview
                   ? '—'
-                  : (overview.staffCount?.toLocaleString('en-IN') ?? '—')}
+                  : (overview?.staff.active.toLocaleString('en-IN') ?? '—')}
               </strong>
               <span className={styles.metricCaption}>Active staff records</span>
               <a href="/dashboard/staff" className={styles.metricLink}>
@@ -345,12 +272,29 @@ export function PrincipalDashboard({
                 <span>ACADEMICS</span>
               </div>
               <strong className={styles.metricValue}>
-                {loading && overview.classCount === null
+                {loading && !overview
                   ? '—'
-                  : (overview.classCount?.toLocaleString('en-IN') ?? '—')}
+                  : (overview?.academics.classes.toLocaleString('en-IN') ?? '—')}
               </strong>
               <span className={styles.metricCaption}>Active class offerings this session</span>
               <span className={styles.metricFootnote}>Academic structure</span>
+            </article>
+          ) : null}
+          {canReadClasses ? (
+            <article className={styles.metricCard}>
+              <div className={styles.metricTop}>
+                <span className={styles.metricIcon}>▤</span>
+                <span>SECTIONS</span>
+              </div>
+              <strong className={styles.metricValue}>
+                {loading && !overview
+                  ? '—'
+                  : (overview?.sections?.total.toLocaleString('en-IN') ?? '—')}
+              </strong>
+              <span className={styles.metricCaption}>Configured sections this session</span>
+              <a href="/dashboard/academics" className={styles.metricLink}>
+                View academic structure <span aria-hidden="true">↗</span>
+              </a>
             </article>
           ) : null}
           {canReadAttendance ? (
@@ -360,9 +304,7 @@ export function PrincipalDashboard({
                 <span>ATTENDANCE</span>
               </div>
               <strong className={styles.metricValue}>
-                {loading && overview.attendance === null
-                  ? '—'
-                  : submittedCount.toLocaleString('en-IN')}
+                {loading && !overview ? '—' : submittedCount.toLocaleString('en-IN')}
               </strong>
               <span className={styles.metricCaption}>Registers submitted today</span>
               <a href="/dashboard/attendance" className={styles.metricLink}>
@@ -377,15 +319,15 @@ export function PrincipalDashboard({
                 <span>FEES (READ-ONLY)</span>
               </div>
               <strong className={styles.metricValue}>
-                {loading && overview.feeSummary === null
+                {loading && !overview
                   ? '—'
-                  : overview.feeSummary
-                    ? formatInrCompact(overview.feeSummary.totalCollectedPaise)
+                  : overview?.fees
+                    ? formatInrCompact(overview.fees.totalCollectedPaise)
                     : '—'}
               </strong>
               <span className={styles.metricCaption}>
-                {overview.feeSummary
-                  ? `${formatInrCompact(overview.feeSummary.outstandingPaise)} outstanding`
+                {overview?.fees
+                  ? `${formatInrCompact(overview.fees.outstandingPaise)} outstanding`
                   : 'School-wide fee collections'}
               </span>
               <a href="/dashboard/fees" className={styles.metricLink}>
@@ -406,13 +348,13 @@ export function PrincipalDashboard({
                 Open attendance <span aria-hidden="true">↗</span>
               </a>
             </div>
-            {loading && overview.attendance === null ? (
+            {loading && !overview ? (
               <div className={styles.loadingRows} aria-label="Loading attendance registers">
                 <span />
                 <span />
                 <span />
               </div>
-            ) : attendance.length ? (
+            ) : attendance.length || (overview?.attendance.roster ?? 0) > 0 ? (
               <>
                 <div className={styles.attendanceSummary}>
                   <div>
@@ -428,7 +370,32 @@ export function PrincipalDashboard({
                     <span>Reopened</span>
                   </div>
                 </div>
+                {overview ? (
+                  <div className={styles.attendanceHealth}>
+                    <div>
+                      <span>Present</span>
+                      <strong>{overview.attendance.present.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span>Absent</span>
+                      <strong>{overview.attendance.absent.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span>Unmarked</span>
+                      <strong>{overview.attendance.unmarked.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span>Roster</span>
+                      <strong>{overview.attendance.roster.toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
+                ) : null}
                 <div className={styles.registerList}>
+                  {attendance.length === 0 ? (
+                    <p className={styles.compactEmpty}>
+                      No class registers have been created today.
+                    </p>
+                  ) : null}
                   {attendance.slice(0, 6).map((item) => (
                     <div className={styles.registerRow} key={item.id}>
                       <span className={styles.registerMark} aria-hidden="true">
@@ -448,10 +415,17 @@ export function PrincipalDashboard({
                     </div>
                   ))}
                 </div>
-                {attendance.length > 6 ? (
-                  <p className={styles.moreNote}>Showing 6 of {attendance.length} registers.</p>
+                {(overview?.attendance.registers.total ?? 0) > 6 ? (
+                  <p className={styles.moreNote}>
+                    Showing 6 of {overview?.attendance.registers.total} registers.
+                  </p>
                 ) : null}
-                {outstandingCount > 0 ? (
+                {(overview?.attendance.registers.total ?? 0) === 0 ? (
+                  <p className={styles.attentionNote}>
+                    No attendance registers have been created today.{' '}
+                    {overview?.attendance.unmarked ?? 0} students remain unmarked.
+                  </p>
+                ) : outstandingCount > 0 ? (
                   <p className={styles.attentionNote}>
                     {outstandingCount} register{outstandingCount === 1 ? '' : 's'} still need
                     attention.
@@ -528,6 +502,122 @@ export function PrincipalDashboard({
               </p>
             </div>
           </aside>
+        </div>
+
+        <div className={styles.monitoringGrid}>
+          {canReadAttendance ? (
+            <section className={styles.panel}>
+              <div className={styles.panelHeading}>
+                <div>
+                  <p className={styles.eyebrow}>ATTENDANCE TREND</p>
+                  <h3>Last 7 days</h3>
+                </div>
+                <span className={styles.panelMeta}>School-wide totals</span>
+              </div>
+              {trend.length ? (
+                <div className={styles.trendList}>
+                  {trend.map((day) => {
+                    const total = day.present + day.absent + day.leave + day.excused + day.halfDay;
+                    const rate = total
+                      ? Math.round(((day.present + day.halfDay * 0.5) / total) * 100)
+                      : 0;
+                    return (
+                      <div className={styles.trendRow} key={day.date}>
+                        <span>
+                          {new Intl.DateTimeFormat('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            timeZone: 'UTC',
+                          }).format(new Date(day.date + 'T00:00:00Z'))}
+                        </span>
+                        <div
+                          className={styles.trendTrack}
+                          role="img"
+                          aria-label={`${rate}% present across ${total} marked students`}
+                        >
+                          <span
+                            style={{
+                              width: `${rate}%`,
+                            }}
+                          />
+                        </div>
+                        <strong>{rate}%</strong>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className={styles.compactEmpty}>
+                  Attendance trends will appear when registers are submitted.
+                </div>
+              )}
+              <p className={styles.panelFootnote}>
+                Bars show the present rate among marked students. Unmarked students are excluded
+                from this percentage.
+              </p>
+            </section>
+          ) : null}
+          {canReadStudents && canReadClasses ? (
+            <section className={styles.panel}>
+              <div className={styles.panelHeading}>
+                <div>
+                  <p className={styles.eyebrow}>CLASS DISTRIBUTION</p>
+                  <h3>Enrolment by class</h3>
+                </div>
+                <a href="/dashboard/students" className={styles.textLink}>
+                  Student records ↗
+                </a>
+              </div>
+              {overview?.classDistribution?.length ? (
+                <div className={styles.distributionList}>
+                  {overview.classDistribution.map((item) => (
+                    <div className={styles.distributionRow} key={item.className}>
+                      <span>{item.className}</span>
+                      <strong>{item.students.toLocaleString('en-IN')}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className={styles.compactEmpty}>
+                  Class enrolment figures are not available yet.
+                </div>
+              )}
+              <p className={styles.panelFootnote}>
+                Top five classes by active enrolment. No student-level details are shown.
+              </p>
+            </section>
+          ) : null}
+          {context.institution.permissions.includes('audit.read') ? (
+            <section className={styles.panel}>
+              <div className={styles.panelHeading}>
+                <div>
+                  <p className={styles.eyebrow}>SCHOOL ACTIVITY</p>
+                  <h3>Recent updates</h3>
+                </div>
+              </div>
+              {overview?.recentActivity.length ? (
+                <div className={styles.activityList}>
+                  {overview.recentActivity.slice(0, 5).map((item) => (
+                    <div className={styles.activityRow} key={item.id}>
+                      <span className={styles.activityDot} aria-hidden="true" />
+                      <div>
+                        <strong>{activityText(item.action)}</strong>
+                        <small>
+                          {item.actorName ? `By ${item.actorName} · ` : ''}
+                          {relativeLabel(item.createdAt)}
+                        </small>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className={styles.compactEmpty}>New school activity will appear here.</div>
+              )}
+              <p className={styles.panelFootnote}>
+                Latest five school events permitted by your audit access.
+              </p>
+            </section>
+          ) : null}
         </div>
 
         <footer className={styles.footer}>

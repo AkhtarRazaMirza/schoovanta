@@ -72,6 +72,9 @@ export interface TeacherAssignmentListItem {
   sectionLabel: string | null;
   startsOn: string;
   endsOn: string | null;
+  cancelledAt: Date | null;
+  cancellationReason: string | null;
+  archivedAt: Date | null;
 }
 
 export interface CreateTeacherAssignmentInput {
@@ -103,6 +106,30 @@ export interface EndTeacherAssignmentInput {
 export interface EndTeacherAssignmentResult {
   id: string;
   endsOn: string | null;
+}
+
+export interface CancelTeacherAssignmentInput {
+  institutionId: string;
+  actorUserId: string;
+  assignmentId: string;
+  reason: string;
+}
+
+export interface CancelTeacherAssignmentResult {
+  id: string;
+  cancelledAt: Date;
+  cancellationReason: string;
+}
+
+export interface ArchiveTeacherAssignmentInput {
+  institutionId: string;
+  actorUserId: string;
+  assignmentId: string;
+}
+
+export interface ArchiveTeacherAssignmentResult {
+  id: string;
+  archivedAt: Date;
 }
 
 export interface CreateStudentInput {
@@ -432,6 +459,12 @@ export interface PeopleRepository {
   ): Promise<TeacherAssignmentListItem[]>;
   createTeacherAssignment(input: CreateTeacherAssignmentInput): Promise<TeacherAssignmentRecord>;
   endTeacherAssignment(input: EndTeacherAssignmentInput): Promise<EndTeacherAssignmentResult>;
+  cancelTeacherAssignment(
+    input: CancelTeacherAssignmentInput,
+  ): Promise<CancelTeacherAssignmentResult>;
+  archiveTeacherAssignment(
+    input: ArchiveTeacherAssignmentInput,
+  ): Promise<ArchiveTeacherAssignmentResult>;
   createStudent(input: CreateStudentInput): Promise<StudentAdmittedResult>;
   listStudents(input: ListStudentsInput): Promise<ListStudentsResult>;
   getStudentDetail(

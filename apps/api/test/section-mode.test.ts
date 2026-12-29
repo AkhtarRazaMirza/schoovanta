@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { attendanceSessions } from '../src/db/schema/attendance/attendance-sessions.js';
 import { classOfferings } from '../src/db/schema/school/class-offerings.js';
 import { sectionOfferings } from '../src/db/schema/school/section-offerings.js';
@@ -68,5 +70,32 @@ describe('sectioned and unsectioned class/session schema', () => {
         (foreignKey) => foreignKey.getName() === 'section_offering_section_mode_fk',
       ),
     ).toBe(true);
+  });
+});
+
+describe('teacher assignment cancellation schema', () => {
+  it('stores cancellation metadata without deleting assignment history', () => {
+    const config = getTableConfig(teacherAssignments);
+    const columns = config.columns.map((column) => column.name);
+    expect(columns).toContain('cancelled_at');
+    expect(columns).toContain('cancelled_by_user_id');
+    expect(columns).toContain('cancellation_reason');
+    expect(
+      config.checks.some(
+        (constraint) => constraint.name === 'teacher_assignment_cancellation_fields_check',
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps cancelled assignments out of the teacher overlap exclusion constraint', () => {
+    const migration = readFileSync(
+      resolve(process.cwd(), 'drizzle/0036_narrow_namorita.sql'),
+      'utf8',
+    );
+    expect(migration).toContain(
+      'DROP CONSTRAINT "teacher_assignment_no_overlapping_same_teacher_scope"',
+    );
+    expect(migration).toContain('WHERE (cancelled_at IS NULL)');
+    expect(migration).toContain('teacher_assignment_canceller_membership_guard');
   });
 });

@@ -1,0 +1,262 @@
+.shell {
+  font-family: var(--font-sans, 'Instrument Sans', Inter, Arial, sans-serif);
+}
+.shell h1,
+.shell h2,
+.shell h3 {
+  font-family: var(--font-display, 'Red Hat Text', Georgia, serif);
+}
+.sectionHeading,
+.panelHeading,
+.progressHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sectionHeading {
+  margin: 34px 0 15px;
+}
+.sectionHeading h2,
+.panelHeading h2,
+.actionPanel h2 {
+  margin: 0;
+  color: var(--principal-ink);
+  font-size: 1.35rem;
+  letter-spacing: -0.035em;
+}
+.sectionHeading p,
+.actionPanel p,
+.progressCard p,
+.muted {
+  margin: 6px 0 0;
+  color: var(--principal-muted);
+  font-size: 0.83rem;
+  line-height: 1.55;
+}
+.refreshButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--principal-border);
+  border-radius: 999px;
+  background: var(--principal-surface);
+  color: var(--principal-ink);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.refreshButton:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.refreshButton span {
+  color: var(--principal-terracotta);
+  font-size: 1rem;
+}
+.financeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.financeCard,
+.progressCard,
+.actionPanel,
+.attendancePanel,
+.emptyPanel {
+  border: 1px solid var(--principal-border);
+  border-radius: 17px;
+  background: var(--principal-surface);
+  box-shadow: 0 12px 32px var(--principal-shadow);
+}
+.financeCard {
+  display: flex;
+  min-height: 136px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 9px;
+  padding: 20px;
+}
+.cardLabel {
+  color: var(--principal-muted);
+  font-size: 0.73rem;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+.financeCard strong {
+  color: var(--principal-ink);
+  font-size: clamp(1.55rem, 2.3vw, 2.15rem);
+  font-weight: 650;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cardHint {
+  color: var(--principal-muted);
+  font-size: 0.76rem;
+}
+.outstandingCard {
+  border-color: var(--principal-warning-border);
+  background: var(--principal-warning-soft);
+}
+.progressCard {
+  grid-column: 1 / -1;
+  padding: 19px 21px;
+}
+.progressHeading > div {
+  display: grid;
+  gap: 5px;
+}
+.progressHeading > div strong {
+  color: var(--principal-ink);
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}
+.progressHeading > span {
+  color: var(--principal-muted);
+  font-size: 0.75rem;
+}
+.progressTrack {
+  height: 9px;
+  margin-top: 16px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--principal-skeleton);
+}
+.progressTrack span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--principal-sage);
+  transition: width 240ms ease;
+}
+.lowerGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.actionPanel,
+.attendancePanel {
+  padding: 21px;
+}
+.actionPanel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+}
+.actionPanel a,
+.panelHeading a {
+  color: var(--principal-terracotta);
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+.actionPanel a:hover,
+.panelHeading a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.panelHeading {
+  align-items: flex-start;
+}
+.panelHeading h2 {
+  margin: 4px 0 0;
+  color: var(--principal-ink);
+  font-size: 1.22rem;
+  letter-spacing: -0.03em;
+}
+.panelHeading a {
+  white-space: nowrap;
+}
+.attendanceStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+.attendanceStats > div {
+  display: grid;
+  gap: 5px;
+  padding: 13px;
+  border-radius: 12px;
+  background: var(--principal-raised);
+}
+.attendanceStats strong {
+  color: var(--principal-ink);
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.attendanceStats span {
+  color: var(--principal-muted);
+  font-size: 0.7rem;
+}
+.emptyPanel {
+  padding: 22px;
+  color: var(--principal-muted);
+  font-size: 0.85rem;
+}
+.accessNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 17px;
+  padding: 15px 17px;
+  border: 1px solid var(--principal-sage-border);
+  border-radius: 13px;
+  background: var(--principal-sage-soft);
+}
+.accessNote > span {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--principal-sage);
+  color: white;
+  font-size: 0.8rem;
+}
+.accessNote p {
+  margin: 0;
+  color: var(--principal-muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+.accessNote strong {
+  color: var(--principal-ink);
+}
+
+@media (max-width: 980px) {
+  .financeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lowerGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .sectionHeading,
+  .panelHeading {
+    align-items: flex-start;
+  }
+  .financeGrid {
+    grid-template-columns: 1fr;
+  }
+  .progressCard {
+    grid-column: auto;
+  }
+  .attendanceStats {
+    gap: 7px;
+  }
+  .attendanceStats > div {
+    padding: 10px;
+  }
+  .panelHeading {
+    flex-direction: column;
+  }
+}

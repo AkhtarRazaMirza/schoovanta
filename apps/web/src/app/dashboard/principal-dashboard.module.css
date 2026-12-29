@@ -1432,3 +1432,146 @@
     transform: none !important;
   }
 }
+.attendanceHealth {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 13px;
+}
+.attendanceHealth > div {
+  display: grid;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--principal-border);
+  border-radius: 8px;
+  background: var(--principal-raised);
+}
+.attendanceHealth span {
+  color: var(--principal-muted);
+  font-size: 0.65rem;
+}
+.attendanceHealth strong {
+  color: var(--principal-ink);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.monitoringGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.panelMeta {
+  color: var(--principal-muted);
+  font-size: 0.68rem;
+}
+.trendList,
+.distributionList,
+.activityList {
+  display: grid;
+  gap: 12px;
+}
+.trendRow {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 10px;
+}
+.trendRow > span {
+  color: var(--principal-muted);
+  font-size: 0.7rem;
+}
+.trendRow > strong {
+  color: var(--principal-ink);
+  font-size: 0.75rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.trendTrack {
+  height: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--principal-skeleton);
+}
+.trendTrack > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--principal-sage);
+}
+.distributionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--principal-border);
+}
+.distributionRow:last-child {
+  border-bottom: 0;
+}
+.distributionRow > span {
+  color: var(--principal-ink);
+  font-size: 0.78rem;
+}
+.distributionRow > strong {
+  color: var(--principal-ink);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.activityRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--principal-border);
+}
+.activityRow:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.activityDot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--principal-terracotta);
+}
+.activityRow > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.activityRow strong {
+  color: var(--principal-ink);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.activityRow small {
+  color: var(--principal-muted);
+  font-size: 0.67rem;
+}
+.compactEmpty {
+  padding: 22px 10px;
+  color: var(--principal-muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+.panelFootnote {
+  margin: 14px 0 0;
+  color: var(--principal-muted);
+  font-size: 0.66rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .monitoringGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 520px) {
+  .attendanceHealth {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

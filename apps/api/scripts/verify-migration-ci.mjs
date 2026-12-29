@@ -9,9 +9,9 @@ const { Client } = pg;
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const migrationDirectory = resolve(apiRoot, 'drizzle');
 const expectedDatabase = 'schoovanta_migration_test';
-const expectedMigrationCount = 36;
+const expectedMigrationCount = 38;
 const expectedFunctionCount = 30;
-const expectedTriggerCount = 57;
+const expectedTriggerCount = 59;
 const expectedExclusionCount = 5;
 
 function assert(condition, message) {

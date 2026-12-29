@@ -7,6 +7,8 @@ import {
   pgTable,
   uniqueIndex,
   uuid,
+  timestamp,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { idColumn, createdAtColumn, institutionIdColumn } from '../common/columns.js';
@@ -26,6 +28,15 @@ export const teacherAssignments = pgTable(
     sectionsEnabled: boolean('sections_enabled').notNull(),
     startsOn: date('starts_on').notNull(),
     endsOn: date('ends_on'),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelledByUserId: uuid('cancelled_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    cancellationReason: varchar('cancellation_reason', { length: 500 }),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    archivedByUserId: uuid('archived_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, {
       onDelete: 'restrict',
     }),
@@ -76,6 +87,10 @@ export const teacherAssignments = pgTable(
       t.staffId,
       t.classOfferingId,
       t.sectionOfferingId,
+    ),
+    check(
+      'teacher_assignment_cancellation_fields_check',
+      sql`(${t.cancelledAt} IS NULL AND ${t.cancellationReason} IS NULL) OR (${t.cancelledAt} IS NOT NULL AND ${t.cancellationReason} IS NOT NULL AND length(btrim(${t.cancellationReason})) >= 3)`,
     ),
     check(
       'teacher_assignment_date_range_check',

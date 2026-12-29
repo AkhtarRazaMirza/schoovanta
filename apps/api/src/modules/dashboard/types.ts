@@ -31,3 +31,26 @@ export interface SchoolOwnerDashboardSummary {
 export interface SchoolOwnerDashboardRepository {
   getSummary(input: { institutionId: string; today: string }): Promise<SchoolOwnerDashboardSummary>;
 }
+
+export interface PrincipalDashboardSummary extends SchoolOwnerDashboardSummary {
+  sections: { total: number } | null;
+  attendanceTrend: Array<{
+    date: string;
+    present: number;
+    absent: number;
+    leave: number;
+    excused: number;
+    halfDay: number;
+  }> | null;
+  todayRegisters: Array<{
+    id: string;
+    className: string;
+    sectionLabel: string | null;
+    status: 'draft' | 'submitted' | 'reopened';
+  }> | null;
+  classDistribution: Array<{ className: string; students: number }> | null;
+}
+
+export interface PrincipalDashboardRepository {
+  getSummary(input: { institutionId: string; today: string }): Promise<PrincipalDashboardSummary>;
+}

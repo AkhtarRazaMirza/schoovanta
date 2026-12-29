@@ -7,6 +7,9 @@ import { DashboardSidebar } from '../components/dashboard-sidebar';
 import { WorkspaceLoading } from '../components/workspace-loading';
 import { PrincipalDashboard } from './principal-dashboard';
 import { SchoolOwnerDashboard } from './school-owner-dashboard';
+import { SchoolAdministratorDashboard } from './school-administrator-dashboard';
+import { AccountantDashboard } from './accountant-dashboard';
+import { TeacherDashboard } from './teacher-dashboard';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -19,6 +22,7 @@ type CurrentContext = {
       slug: string;
       status?: 'onboarding_pending' | 'active' | 'restricted' | 'suspended' | 'archived';
       timezone: string;
+      currency?: string;
       roles: string[];
       permissions: string[];
     };
@@ -125,7 +129,7 @@ export default function DashboardPage() {
       .then(async (response) => {
         const result = (await response.json()) as CurrentContext;
         if (!active) return;
-        if (!response.ok || !result.data) {
+        if (!response.ok || !result.data || !result.data.institution) {
           sessionStorage.removeItem('schoovanta_institution_slug');
           router.replace('/login');
           return;
@@ -265,6 +269,18 @@ export default function DashboardPage() {
 
   if (context.institution.roles.includes('principal')) {
     return <PrincipalDashboard context={context} onSignOut={signOut} />;
+  }
+
+  if (context.institution.roles.includes('school_administrator')) {
+    return <SchoolAdministratorDashboard context={context} onSignOut={signOut} />;
+  }
+
+  if (context.institution.roles.includes('accountant')) {
+    return <AccountantDashboard context={context} onSignOut={signOut} />;
+  }
+
+  if (context.institution.roles.includes('teacher')) {
+    return <TeacherDashboard context={context} onSignOut={signOut} />;
   }
 
   return (

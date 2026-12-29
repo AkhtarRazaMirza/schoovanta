@@ -220,6 +220,15 @@ function createMockPeopleRepository(): PeopleRepository {
       id: input.assignmentId,
       endsOn: input.endsOn,
     })),
+    cancelTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      cancelledAt: new Date('2026-12-29T10:00:00.000Z'),
+      cancellationReason: input.reason,
+    })),
+    archiveTeacherAssignment: vi.fn(async (input) => ({
+      id: input.assignmentId,
+      archivedAt: new Date('2026-12-29T10:00:00.000Z'),
+    })),
     createStudent: vi.fn(async (input) => ({
       id: UUID_STUDENT,
       admissionNumber: input.admissionNumber ?? null,

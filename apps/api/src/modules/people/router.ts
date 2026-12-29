@@ -162,6 +162,9 @@ const createTeacherAssignmentSchema = z
     message: 'endsOn must be on or after startsOn.',
   });
 const endTeacherAssignmentSchema = z.object({ endsOn: dateSchema }).strict();
+const cancelTeacherAssignmentSchema = z
+  .object({ reason: z.string().trim().min(3).max(500) })
+  .strict();
 
 const listQuerySchema = z
   .object({
@@ -560,6 +563,10 @@ export function createPeopleRouter(
           sendError(response, 404, code, 'Teacher assignment not found.');
           return;
         }
+        if (code === 'TEACHER_ASSIGNMENT_ALREADY_CANCELLED') {
+          sendError(response, 409, code, 'A cancelled assignment cannot be ended.');
+          return;
+        }
         if (code === 'TEACHER_ASSIGNMENT_END_DATE_INVALID') {
           sendError(
             response,
@@ -567,6 +574,92 @@ export function createPeopleRouter(
             code,
             'Assignment end date must be within its current assignment range.',
           );
+          return;
+        }
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/teacher-assignments/:assignmentId/cancel',
+    ...requireSchool,
+    requirePermission('teacher_assignment.manage'),
+    async (request, response, next) => {
+      const assignmentId = z.string().uuid().safeParse(request.params.assignmentId);
+      const parsed = cancelTeacherAssignmentSchema.safeParse(request.body);
+      if (!assignmentId.success || !parsed.success) {
+        sendError(
+          response,
+          400,
+          'VALIDATION_ERROR',
+          'Provide a valid assignment ID and a cancellation reason of at least 3 characters.',
+        );
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const cancelled = await repository.cancelTeacherAssignment({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          assignmentId: assignmentId.data,
+          reason: parsed.data.reason,
+        });
+        sendSuccess(response, cancelled);
+      } catch (error) {
+        const code = databaseCode(error) ?? (error as { code?: string }).code;
+        if (code === 'TEACHER_ASSIGNMENT_NOT_FOUND') {
+          sendError(response, 404, code, 'Teacher assignment not found.');
+          return;
+        }
+        if (code === 'TEACHER_ASSIGNMENT_ALREADY_CANCELLED') {
+          sendError(response, 409, code, 'This teaching assignment has already been cancelled.');
+          return;
+        }
+        if (code === 'TEACHER_ASSIGNMENT_NOT_UPCOMING') {
+          sendError(
+            response,
+            409,
+            code,
+            'Only upcoming assignments can be cancelled. End an active assignment instead.',
+          );
+          return;
+        }
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/teacher-assignments/:assignmentId/archive',
+    ...requireSchool,
+    requirePermission('teacher_assignment.manage'),
+    async (request, response, next) => {
+      const assignmentId = z.string().uuid().safeParse(request.params.assignmentId);
+      if (!assignmentId.success) {
+        sendError(response, 400, 'VALIDATION_ERROR', 'Provide a valid assignment ID.');
+        return;
+      }
+      const auth = (request as AuthenticatedRequest).auth!;
+      try {
+        const archived = await repository.archiveTeacherAssignment({
+          institutionId: auth.institution!.id,
+          actorUserId: auth.user.id,
+          assignmentId: assignmentId.data,
+        });
+        sendSuccess(response, archived);
+      } catch (error) {
+        const code = databaseCode(error) ?? (error as { code?: string }).code;
+        if (code === 'TEACHER_ASSIGNMENT_NOT_FOUND') {
+          sendError(response, 404, code, 'Teacher assignment not found.');
+          return;
+        }
+        if (code === 'TEACHER_ASSIGNMENT_ALREADY_ARCHIVED') {
+          sendError(response, 409, code, 'This teaching assignment has already been archived.');
+          return;
+        }
+        if (code === 'TEACHER_ASSIGNMENT_NOT_HISTORICAL') {
+          sendError(response, 409, code, 'Only ended or cancelled assignments can be archived.');
           return;
         }
         next(error);
