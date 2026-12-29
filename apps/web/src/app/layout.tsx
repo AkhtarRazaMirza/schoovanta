@@ -3,6 +3,7 @@ import './globals.css';
 import './platform-dark-theme.css';
 import './platform-light-theme.css';
 import { ThemeProvider } from './components/theme-provider';
+import { FormValidationProvider } from './components/form-validation-provider';
 
 export const metadata: Metadata = {
   title: 'Schoovanta | School operations, made clearer',
@@ -27,7 +28,9 @@ export default function RootLayout({
                 : '',
           }}
         />
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <FormValidationProvider>{children}</FormValidationProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

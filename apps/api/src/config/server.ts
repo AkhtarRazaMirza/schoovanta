@@ -8,6 +8,7 @@ import { createSchoolRouter } from '../modules/school/router.js';
 import { createPeopleRouter } from '../modules/people/router.js';
 import { createFinanceRouter } from '../modules/finance/router.js';
 import { createAttendanceRouter } from '../modules/attendance/router.js';
+import { createDashboardRouter } from '../modules/dashboard/router.js';
 import { createFeesRouter } from '../modules/fees/router.js';
 import { createImportsRouter } from '../modules/imports/router.js';
 import {
@@ -117,6 +118,7 @@ export function createServer(
   app.use('/api/v1/fees', cookieMutationCsrfGuard, createFeesRouter());
   app.use('/api/v1/finance', cookieMutationCsrfGuard, createFinanceRouter());
   app.use('/api/v1/attendance', cookieMutationCsrfGuard, createAttendanceRouter());
+  app.use('/api/v1/dashboard', cookieMutationCsrfGuard, createDashboardRouter());
 
   // Liveness only: this endpoint does not claim database or dependency health.
   app.get('/api/v1/health', (_request, response) => {

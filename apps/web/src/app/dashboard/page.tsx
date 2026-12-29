@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { DashboardSidebar } from '../components/dashboard-sidebar';
 import { WorkspaceLoading } from '../components/workspace-loading';
 import { PrincipalDashboard } from './principal-dashboard';
+import { SchoolOwnerDashboard } from './school-owner-dashboard';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -256,6 +257,10 @@ export default function DashboardPage() {
         </section>
       </main>
     );
+  }
+
+  if (context.institution.roles.includes('school_owner')) {
+    return <SchoolOwnerDashboard context={context} onSignOut={signOut} />;
   }
 
   if (context.institution.roles.includes('principal')) {
