@@ -1,0 +1,943 @@
+.howPage {
+  --how-forest: #0f3d2e;
+  --how-forest-soft: #174b38;
+  --how-growth: #2f7d50;
+  --how-growth-soft: #e7f3ec;
+  --how-growth-border: #bdd9c7;
+  --how-terracotta: #c06743;
+  --how-terracotta-soft: #f7eae3;
+  --how-paper: #f9f6ee;
+
+  width: min(1240px, 100%);
+  margin: 0 auto;
+  padding: 0 clamp(20px, 4vw, 40px) 84px;
+}
+
+:global(:root[data-theme='dark']) .howPage {
+  --how-forest: #d8e7de;
+  --how-forest-soft: #173429;
+  --how-growth: #7ec49b;
+  --how-growth-soft: #16291f;
+  --how-growth-border: #2a4d39;
+  --how-terracotta: #d89b70;
+  --how-terracotta-soft: #28201a;
+  --how-paper: #161a17;
+}
+
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  color: var(--how-terracotta);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.section {
+  padding: clamp(56px, 7.5vw, 92px) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.section:last-of-type {
+  border-bottom: 0;
+}
+
+.sectionHead {
+  max-width: 64ch;
+  margin-bottom: 38px;
+}
+
+.sectionHead h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(1.95rem, 3.5vw, 2.95rem);
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 1.07;
+}
+
+.sectionHead h2 em {
+  color: var(--how-terracotta);
+  font-style: italic;
+}
+
+.sectionHead p {
+  margin: 14px 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+  line-height: 1.7;
+}
+
+/* ==========================================================================
+   Section 1: Hero
+   ========================================================================== */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  align-items: center;
+  gap: clamp(32px, 5vw, 64px);
+  padding: clamp(52px, 7.5vw, 92px) 0 clamp(48px, 6.5vw, 76px);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.heroCopy {
+  min-width: 0;
+}
+
+.heroTitle {
+  max-width: 13ch;
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(2.75rem, 5.4vw, 4.75rem);
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+}
+
+.heroTitle em {
+  color: var(--how-terracotta);
+  font-style: italic;
+}
+
+.heroLead {
+  max-width: 50ch;
+  margin: 20px 0 0;
+  color: var(--color-text-muted);
+  font-size: clamp(1rem, 1.3vw, 1.125rem);
+  line-height: 1.7;
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 30px;
+}
+
+/* Illustrative connected workspace diagram */
+.heroVisual {
+  min-width: 0;
+}
+
+.workspaceMock {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-floating);
+}
+
+.workspaceMockHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .workspaceMockHead {
+  background: var(--color-surface-raised);
+}
+
+.workspaceMockHead strong {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+
+.illustrativeTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspaceMockBody {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+}
+
+.workspaceHub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--how-growth-border);
+  border-radius: 12px;
+  background: var(--how-growth-soft);
+}
+
+.workspaceHub > div {
+  display: grid;
+  gap: 2px;
+}
+
+.workspaceHub strong {
+  color: var(--how-forest);
+  font-size: var(--text-sm);
+}
+
+.workspaceHub small {
+  color: var(--how-growth);
+  font-size: var(--text-xs);
+}
+
+.workspaceHubBadge {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: #0f3d2e;
+  color: #f9f6ee;
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+:global(:root[data-theme='dark']) .workspaceHubBadge {
+  background: #f2efe8;
+  color: #0f3d2e;
+}
+
+.workspaceGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.workspaceNode {
+  display: grid;
+  gap: 5px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-raised);
+}
+
+.workspaceNodeTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--how-terracotta);
+}
+
+.workspaceNodeTop span {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.workspaceNode strong {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.workspaceNode small {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+/* ==========================================================================
+   Section 2: 5-Stage School Journey
+   ========================================================================== */
+.journeyLayout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 48px);
+  align-items: start;
+}
+
+.journeyRail {
+  position: sticky;
+  top: 104px;
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .journeyRail {
+  background: var(--color-surface);
+}
+
+.railTitle {
+  margin: 0 0 6px;
+  color: var(--color-text-subtle);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.railProgressTrack {
+  height: 4px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+}
+
+.railProgressBar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--how-growth);
+  transform: scaleX(0.2);
+  transform-origin: left center;
+}
+
+.railLink {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.railLink:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.railLinkActive {
+  background: #0f3d2e;
+  color: #f9f6ee;
+  font-weight: 600;
+}
+
+:global(:root[data-theme='dark']) .railLinkActive {
+  background: #f2efe8;
+  color: #0f3d2e;
+}
+
+.railNumber {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  opacity: 0.85;
+}
+
+.stagesColumn {
+  display: grid;
+  gap: 24px;
+}
+
+.stageCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 24px;
+  padding: clamp(22px, 3vw, 32px);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface);
+  scroll-margin-top: 96px;
+}
+
+.stageInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stageBadgeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stageNumber {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--how-terracotta-soft);
+  color: var(--how-terracotta);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.stageTag {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.stageInfo h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(1.45rem, 2.2vw, 1.85rem);
+  font-weight: 450;
+  letter-spacing: -0.025em;
+}
+
+.stageInfo > p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+.stagePoints {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stagePoints li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.stagePoints svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--how-growth);
+}
+
+.stageBoundaryNote {
+  margin: auto 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--how-paper);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+:global(:root[data-theme='dark']) .stageBoundaryNote {
+  background: var(--color-surface-raised);
+}
+
+.stageMock {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .stageMock {
+  background: var(--color-surface-raised);
+}
+
+.stageMockHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.stageMockHead strong {
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.stageMockRows {
+  display: grid;
+  gap: 8px;
+}
+
+.stageMockRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.stageMockRow > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stageMockRow strong {
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.stageMockRow small {
+  color: var(--color-text-muted);
+  font-size: 0.7rem;
+}
+
+.mockPillGreen,
+.mockPillNeutral,
+.mockPillWarm {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.68rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.mockPillGreen {
+  border: 1px solid var(--how-growth-border);
+  background: var(--how-growth-soft);
+  color: var(--how-growth);
+}
+
+.mockPillNeutral {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}
+
+.mockPillWarm {
+  border: 1px solid color-mix(in srgb, var(--how-terracotta) 35%, transparent);
+  background: var(--how-terracotta-soft);
+  color: var(--how-terracotta);
+}
+
+.stageMockFoot {
+  margin: 0;
+  color: var(--color-text-subtle);
+  font-size: 0.69rem;
+}
+
+/* ==========================================================================
+   Section 3: Interactive 5-Role Walkthrough
+   ========================================================================== */
+.roleTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .roleTabs {
+  background: var(--color-surface);
+}
+
+.roleTab {
+  display: inline-flex;
+  min-height: 42px;
+  flex: 1 1 150px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.roleTab:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.roleTabActive {
+  background: #0f3d2e;
+  color: #f9f6ee;
+}
+
+:global(:root[data-theme='dark']) .roleTabActive {
+  background: #f2efe8;
+  color: #0f3d2e;
+}
+
+.rolePanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  gap: 26px;
+  padding: clamp(24px, 3.5vw, 36px);
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  background: var(--color-surface);
+}
+
+.roleMain {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+
+.roleHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.roleHeader h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(1.55rem, 2.4vw, 2.05rem);
+  font-weight: 450;
+}
+
+.roleWorkspacePill {
+  padding: 5px 12px;
+  border: 1px solid var(--how-growth-border);
+  border-radius: var(--radius-pill);
+  background: var(--how-growth-soft);
+  color: var(--how-growth);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+
+.roleSummary {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+  line-height: 1.65;
+}
+
+.roleColumns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.roleListCard {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .roleListCard {
+  background: var(--color-surface-raised);
+}
+
+.roleListCard h4 {
+  margin: 0 0 10px;
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.roleListCard ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roleListCard li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.roleListCard svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--how-growth);
+}
+
+.rolePreviewBox {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .rolePreviewBox {
+  background: var(--color-surface-raised);
+}
+
+.roleBoundaryBox {
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+
+.roleBoundaryBox strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--color-text);
+}
+
+/* ==========================================================================
+   Section 4: Connected V1 Modules
+   ========================================================================== */
+.modulesGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.moduleCard {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+}
+
+.moduleIcon {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--how-terracotta-soft);
+  color: var(--how-terracotta);
+}
+
+.moduleCard h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+
+.moduleCard p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.moduleLinkNote {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  color: var(--how-growth);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Section 5: Typical School Day Timeline
+   ========================================================================== */
+.timelineGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.timelineCard {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--how-paper);
+}
+
+:global(:root[data-theme='dark']) .timelineCard {
+  background: var(--color-surface);
+}
+
+.timelineTime {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--how-terracotta);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.timelineCard h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: 650;
+}
+
+.timelineCard p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.timelineRole {
+  color: var(--how-growth);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.timelineNote {
+  margin: 18px 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--text-xs);
+}
+
+/* ==========================================================================
+   Section 6: FAQ
+   ========================================================================== */
+.faqLayout {
+  display: grid;
+  grid-template-columns: 0.82fr 1.18fr;
+  gap: clamp(32px, 6vw, 84px);
+}
+
+.faqIntro {
+  position: sticky;
+  top: 104px;
+  align-self: start;
+}
+
+.faqIntro h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-family: var(--font-display);
+  font-size: clamp(1.95rem, 3.4vw, 2.85rem);
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+}
+
+.faqIntro p {
+  max-width: 44ch;
+  margin: 14px 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+}
+
+/* ==========================================================================
+   Section 7: Final Conversion CTA
+   ========================================================================== */
+.closingCtaWrap {
+  padding-top: 28px;
+}
+
+.closingCta {
+  margin-block: 0;
+}
+
+.closingCta :global(.hero-actions) {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
+.closingCta :global(.hero-primary),
+.closingCta :global(.hero-secondary) {
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints
+   ========================================================================== */
+@media (max-width: 1080px) {
+  .modulesGrid,
+  .timelineGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .hero,
+  .journeyLayout,
+  .stageCard,
+  .rolePanel,
+  .faqLayout {
+    grid-template-columns: 1fr;
+  }
+
+  .journeyRail,
+  .faqIntro {
+    position: static;
+  }
+
+  .journeyRail {
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    align-items: center;
+  }
+
+  .railTitle,
+  .railProgressTrack {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .workspaceGrid,
+  .roleColumns,
+  .modulesGrid,
+  .timelineGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .closingCta :global(.hero-actions) {
+    width: 100%;
+  }
+
+  .closingCta :global(.hero-primary),
+  .closingCta :global(.hero-secondary) {
+    width: 100%;
+    justify-content: center;
+  }
+}
