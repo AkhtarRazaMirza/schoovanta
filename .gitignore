@@ -169,3 +169,10 @@ test-results/
 
 # Next.js generated TypeScript references
 /apps/web/next-env.d.ts
+
+# intruction and skills for agent
+.agents
+.codex
+.github/agents
+.github/hooks
+.github/skills
