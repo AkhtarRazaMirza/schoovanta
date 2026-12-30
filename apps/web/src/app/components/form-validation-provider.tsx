@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
+import gsap from 'gsap';
+import { MOTION_EASE, prefersReducedMotion } from '../lib/motion';
 
 const ERROR_CLASS = 'schoovanta-field-error';
 const SUMMARY_CLASS = 'schoovanta-form-error-summary';
@@ -95,6 +97,13 @@ function showFieldError(field: HTMLInputElement | HTMLSelectElement | HTMLTextAr
   error.setAttribute('role', 'alert');
   error.textContent = messageFor(field);
   field.insertAdjacentElement('afterend', error);
+  if (!prefersReducedMotion()) {
+    gsap.fromTo(
+      error,
+      { opacity: 0, y: -4 },
+      { opacity: 1, y: 0, duration: 0.18, ease: MOTION_EASE.out, clearProps: 'transform,opacity' },
+    );
+  }
   field.dataset.validationErrorId = errorId;
   field.setAttribute('aria-invalid', 'true');
   const describedBy = field.getAttribute('aria-describedby');
@@ -125,6 +134,13 @@ function showSummary(form: HTMLFormElement, invalidFields: HTMLElement[]) {
     list.append(item);
   });
   summary.append(list);
+  if (!prefersReducedMotion()) {
+    gsap.fromTo(
+      summary,
+      { opacity: 0, y: -6 },
+      { opacity: 1, y: 0, duration: 0.22, ease: MOTION_EASE.out, clearProps: 'transform,opacity' },
+    );
+  }
 }
 
 export function FormValidationProvider({ children }: { children: ReactNode }) {

@@ -1,14 +1,22 @@
 import type { Metadata } from 'next';
+import '@fontsource-variable/instrument-sans';
+import '@fontsource-variable/newsreader';
+import '@fontsource-variable/newsreader/standard-italic.css';
+import '@fontsource-variable/jetbrains-mono';
 import './globals.css';
-import './platform-dark-theme.css';
-import './platform-light-theme.css';
 import { ThemeProvider } from './components/theme-provider';
 import { FormValidationProvider } from './components/form-validation-provider';
+import { PageTransitionProvider } from './components/page-transition-provider';
 
 export const metadata: Metadata = {
   title: 'Schoovanta | School operations, made clearer',
   description:
     'A clear school workspace for student records, fee plans, school-confirmed payment records and daily attendance.',
+  icons: {
+    icon: [{ url: '/brand/schoovanta-favicon.svg', type: 'image/svg+xml' }],
+    shortcut: ['/brand/schoovanta-favicon.svg'],
+    apple: [{ url: '/brand/schoovanta-favicon.svg', type: 'image/svg+xml' }],
+  },
 };
 
 export default function RootLayout({
@@ -17,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="light">
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <body>
         <script
           dangerouslySetInnerHTML={{
@@ -29,7 +37,9 @@ export default function RootLayout({
           }}
         />
         <ThemeProvider>
-          <FormValidationProvider>{children}</FormValidationProvider>
+          <PageTransitionProvider>
+            <FormValidationProvider>{children}</FormValidationProvider>
+          </PageTransitionProvider>
         </ThemeProvider>
       </body>
     </html>
