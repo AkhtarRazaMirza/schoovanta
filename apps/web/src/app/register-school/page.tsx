@@ -1,14 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { SchoovantaMark } from '../components/schoovanta-mark';
+import { ThemeToggle } from '../components/theme-toggle';
 import { apiFetch } from '../lib/api-client';
+import { useAuthMotion } from '../lib/motion';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 type ApiResult<T> = { data?: T; error?: { message?: string } };
 
 export default function RegisterSchoolPage() {
+  const rootRef = useRef<HTMLElement>(null);
   const [schoolName, setSchoolName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -19,6 +24,8 @@ export default function RegisterSchoolPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
+
+  useAuthMotion(rootRef);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,51 +57,56 @@ export default function RegisterSchoolPage() {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-orb auth-orb-one" aria-hidden="true" />
-      <div className="auth-orb auth-orb-two" aria-hidden="true" />
+    <main ref={rootRef} className="auth-page">
       <div className="auth-layout">
-        <section className="auth-story">
+        <section className="auth-story" data-motion="auth-story">
           <div className="auth-brand-row">
-            <Link className="brand" href="/">
-              Schoovanta
+            <Link className="brand" href="/" aria-label="Schoovanta home">
+              <SchoovantaMark className="brand-mark" />
+              <span>Schoovanta</span>
             </Link>
+            <ThemeToggle />
           </div>
-          <Link className="brand" href="/">
-            Schoovanta
-          </Link>
-          <div>
-            <p className="eyebrow">SCHOOL ONBOARDING</p>
+          <div className="story-copy">
             <h1>Bring your school into a calmer workspace.</h1>
             <p className="story-description">
               Share a few details and the Schoovanta Platform Owner will review your registration
-              request. An institution is created only after approval.
+              request. An institution workspace is created only after approval.
             </p>
           </div>
           <p className="story-footnote">
             Already have an account? <Link href="/login">Sign in</Link>
           </p>
         </section>
-        <section className="auth-panel">
+        <section className="auth-panel" data-motion="auth-panel">
           {submitted ? (
             <div role="status">
-              <p className="eyebrow">REQUEST RECEIVED</p>
-              <h2>Thank you for registering.</h2>
-              <p>
-                Your school registration request has been submitted for review. If it is approved,
-                an invitation will be sent to the School Owner email address you provided.
-              </p>
-              <Link className="sign-in-button" href="/">
-                Back to Schoovanta
-              </Link>
+              <div className="auth-panel-heading">
+                <CheckCircle2
+                  size={28}
+                  strokeWidth={1.8}
+                  style={{ color: 'var(--color-success)', marginBottom: 12 }}
+                  aria-hidden="true"
+                />
+                <h2>Thank you for registering.</h2>
+                <p>
+                  Your school registration request has been submitted for review. If approved, an
+                  invitation will be sent to the School Owner email address you provided.
+                </p>
+              </div>
+              <div style={{ marginTop: 24 }}>
+                <Link className="sign-in-button" href="/">
+                  <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>Back to Schoovanta</span>
+                </Link>
+              </div>
             </div>
           ) : (
             <>
-              <p className="eyebrow">GET STARTED</p>
               <div className="auth-panel-heading">
                 <h2>Register your school</h2>
+                <p>All fields except the optional second owner email and notes are required.</p>
               </div>
-              <p className="story-description">All fields marked required must be completed.</p>
               <form className="auth-form" onSubmit={submit}>
                 <label htmlFor="school-name">School name</label>
                 <input
@@ -102,6 +114,7 @@ export default function RegisterSchoolPage() {
                   required
                   minLength={2}
                   maxLength={180}
+                  placeholder="Example Public School"
                   value={schoolName}
                   onChange={(event) => setSchoolName(event.target.value)}
                 />
@@ -112,6 +125,7 @@ export default function RegisterSchoolPage() {
                   minLength={2}
                   maxLength={160}
                   autoComplete="name"
+                  placeholder="Full legal name"
                   value={ownerName}
                   onChange={(event) => setOwnerName(event.target.value)}
                 />
@@ -122,6 +136,7 @@ export default function RegisterSchoolPage() {
                   type="email"
                   maxLength={254}
                   autoComplete="email"
+                  placeholder="owner@school.edu"
                   value={ownerEmail}
                   onChange={(event) => setOwnerEmail(event.target.value)}
                 />
@@ -130,6 +145,7 @@ export default function RegisterSchoolPage() {
                   id="second-owner-email"
                   type="email"
                   maxLength={254}
+                  placeholder="co-owner@school.edu"
                   value={secondOwnerEmail}
                   onChange={(event) => setSecondOwnerEmail(event.target.value)}
                 />
@@ -141,6 +157,7 @@ export default function RegisterSchoolPage() {
                   minLength={7}
                   maxLength={32}
                   autoComplete="tel"
+                  placeholder="+91 98765 43210"
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                 />
@@ -151,6 +168,7 @@ export default function RegisterSchoolPage() {
                   minLength={2}
                   maxLength={240}
                   autoComplete="street-address"
+                  placeholder="City, State"
                   value={location}
                   onChange={(event) => setLocation(event.target.value)}
                 />
@@ -160,6 +178,7 @@ export default function RegisterSchoolPage() {
                   id="school-message"
                   maxLength={1200}
                   rows={3}
+                  placeholder="Approximate student strength or onboarding notes"
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                 />
@@ -169,16 +188,21 @@ export default function RegisterSchoolPage() {
                   </p>
                 ) : null}
                 <button className="sign-in-button" type="submit" disabled={busy}>
-                  {busy ? 'Submitting…' : 'Submit registration request'}
+                  <span>{busy ? 'Submitting…' : 'Submit registration request'}</span>
+                  <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
                 </button>
               </form>
-              <p className="story-footnote">
-                Submitting this form does not create an account or activate a school.
+              <p className="auth-help">
+                Submitting this form does not create an account or activate a school immediately.
               </p>
             </>
           )}
         </section>
       </div>
+      <footer className="page-footer">
+        <span>© {new Date().getFullYear()} Schoovanta</span>
+        <span>School operations, made clearer.</span>
+      </footer>
     </main>
   );
 }

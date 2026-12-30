@@ -12,6 +12,11 @@
     "ui:check": "bash ../../scripts/ui-lock.sh check"
   },
   "dependencies": {
+    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/newsreader": "^6.0.2",
+    "gsap": "^3.15.1",
+    "lucide-react": "^1.96.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

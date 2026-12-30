@@ -1,10 +1,13 @@
 'use client';
 
 import { apiFetch } from '../lib/api-client';
-import { FormEvent, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { FormEvent, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { usePageTransition } from '../components/page-transition-provider';
 import { SchoovantaMark } from '../components/schoovanta-mark';
 import { ThemeToggle } from '../components/theme-toggle';
+import { useAuthMotion } from '../lib/motion';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 const DEV_PREVIEW_ENABLED =
@@ -36,8 +39,10 @@ type WorkspaceOption = {
   workspaceMode: 'active' | 'onboarding_pending' | 'restricted';
 };
 
-export default function HomePage() {
-  const router = useRouter();
+export default function LoginPage() {
+  const { navigateWithOrigin } = usePageTransition();
+  const rootRef = useRef<HTMLElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[] | null>(null);
@@ -46,6 +51,8 @@ export default function HomePage() {
   const [previewRole, setPreviewRole] = useState('principal');
   const [isOpeningPreview, setIsOpeningPreview] = useState(false);
 
+  useAuthMotion(rootRef);
+
   function openDevelopmentPreview() {
     if (!DEV_PREVIEW_ENABLED || isOpeningPreview) return;
     setIsOpeningPreview(true);
@@ -53,7 +60,10 @@ export default function HomePage() {
     try {
       sessionStorage.setItem('schoovanta_institution_slug', 'schoovanta-demo');
       document.cookie = `schoovanta_dev_preview_role=${encodeURIComponent(previewRole)}; Path=/; SameSite=Lax`;
-      router.push('/dashboard');
+      navigateWithOrigin(
+        '/dashboard',
+        rootRef.current?.querySelector<HTMLElement>('.auth-preview-btn'),
+      );
     } catch {
       setError('Unable to open the local preview. Check browser storage permissions.');
       setIsOpeningPreview(false);
@@ -76,7 +86,7 @@ export default function HomePage() {
         return;
       }
       sessionStorage.setItem('schoovanta_institution_slug', workspace.slug);
-      router.push('/dashboard');
+      navigateWithOrigin('/dashboard', submitButtonRef.current);
     } catch {
       setError('Could not connect to Schoovanta. Check your connection and try again.');
     } finally {
@@ -86,6 +96,8 @@ export default function HomePage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    submitButtonRef.current =
+      event.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]');
     setError('');
     setIsSubmitting(true);
 
@@ -115,7 +127,10 @@ export default function HomePage() {
           setError(mfaStatus.error?.message ?? 'Unable to verify Platform Owner security status.');
           return;
         }
-        router.push(mfaStatus.data.enrolled ? '/platform' : '/platform/setup');
+        navigateWithOrigin(
+          mfaStatus.data.enrolled ? '/platform' : '/platform/setup',
+          submitButtonRef.current,
+        );
         return;
       }
 
@@ -143,37 +158,35 @@ export default function HomePage() {
   }
 
   return (
-    <main className="auth-page">
-      <div className="auth-orb auth-orb-one" aria-hidden="true" />
-      <div className="auth-orb auth-orb-two" aria-hidden="true" />
+    <main ref={rootRef} className="auth-page">
       <section className="auth-layout" aria-labelledby="auth-title">
-        <div className="auth-story">
+        <div className="auth-story" data-motion="auth-story">
           <div className="auth-brand-row">
-            <a className="brand" href="/" aria-label="Schoovanta home">
+            <Link className="brand" href="/" aria-label="Schoovanta home">
               <SchoovantaMark className="brand-mark" />
               <span>Schoovanta</span>
-            </a>
+            </Link>
             <ThemeToggle />
           </div>
           <div className="story-copy">
-            <p className="eyebrow">A calmer way to run your school</p>
             <h1>More time for what matters.</h1>
             <p className="story-description">
               Keep student records, school fees, and daily attendance organized in one secure
-              workspace.
+              institutional workspace.
             </p>
           </div>
           <div className="story-footnote">
-            <span className="status-dot" />
-            <span>Built for focused school operations</span>
+            <span className="status-dot" aria-hidden="true" />
+            <span>
+              New school? <Link href="/register-school">Request workspace onboarding</Link>
+            </span>
           </div>
         </div>
 
-        <div className="auth-panel">
+        <div className="auth-panel" data-motion="auth-panel">
           <div className="auth-panel-heading">
-            <p className="eyebrow">Welcome back</p>
             <h2 id="auth-title">Sign in to your school</h2>
-            <p>Use the account provided by your school administrator.</p>
+            <p>Use the account credentials provided by your school administrator.</p>
           </div>
 
           {DEV_PREVIEW_ENABLED ? (
@@ -204,25 +217,33 @@ export default function HomePage() {
                 onClick={openDevelopmentPreview}
                 disabled={isOpeningPreview}
               >
-                {isOpeningPreview ? 'Opening preview…' : 'Open selected dashboard'}
-                <span aria-hidden="true">↗</span>
+                <span>{isOpeningPreview ? 'Opening preview…' : 'Open selected dashboard'}</span>
+                <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </section>
           ) : null}
 
           {workspaces && workspaces.length > 1 ? (
             <div className="auth-form" aria-label="Choose school workspace">
-              <p className="eyebrow">Select a school workspace</p>
+              <p className="story-description" style={{ marginTop: 0, marginBottom: 14 }}>
+                Select a school workspace to continue:
+              </p>
               {workspaces.map((ws) => (
                 <button
                   key={ws.id}
                   type="button"
                   className="sign-in-button"
+                  style={{ marginBottom: 10 }}
                   disabled={isSubmitting}
                   onClick={() => void selectWorkspace(ws)}
                 >
-                  {ws.name}
-                  {ws.workspaceMode !== 'active' ? ` (${ws.workspaceMode.replace('_', ' ')})` : ''}
+                  <span>
+                    {ws.name}
+                    {ws.workspaceMode !== 'active'
+                      ? ` (${ws.workspaceMode.replace('_', ' ')})`
+                      : ''}
+                  </span>
+                  <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
                 </button>
               ))}
             </div>
@@ -243,9 +264,9 @@ export default function HomePage() {
 
               <div className="password-label-row">
                 <label htmlFor="password">Password</label>
-                <a className="forgot-password" href="/reset-password">
+                <Link className="forgot-password" href="/reset-password">
                   Forgot password?
-                </a>
+                </Link>
               </div>
               <input
                 id="password"
@@ -266,14 +287,20 @@ export default function HomePage() {
               ) : null}
 
               <button className="sign-in-button" type="submit" disabled={isSubmitting}>
-                {isSubmitting ? 'Signing in…' : 'Sign in'}
-                <span aria-hidden="true">↗</span>
+                <span>{isSubmitting ? 'Signing in…' : 'Sign in'}</span>
+                <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </form>
           )}
 
           <p className="auth-help">Need access? Contact your school administrator.</p>
           <p className="auth-security">
+            <ShieldCheck
+              size={14}
+              strokeWidth={1.9}
+              style={{ verticalAlign: 'text-bottom', marginRight: 6 }}
+              aria-hidden="true"
+            />
             Your session is protected with a secure, httpOnly sign-in cookie.
           </p>
         </div>

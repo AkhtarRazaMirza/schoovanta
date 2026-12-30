@@ -1,22 +1,27 @@
 'use client';
 
 import { apiFetch } from '../lib/api-client';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { SchoovantaMark } from '../components/schoovanta-mark';
 import { ThemeToggle } from '../components/theme-toggle';
+import { useAuthMotion } from '../lib/motion';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 export default function AcceptInvitationForm({ token }: { token: string }) {
   const router = useRouter();
+  const rootRef = useRef<HTMLElement>(null);
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
+
+  useAuthMotion(rootRef);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,17 +63,16 @@ export default function AcceptInvitationForm({ token }: { token: string }) {
   }
 
   return (
-    <main className="auth-page reset-page">
-      <section className="reset-panel">
-        <div className="auth-brand-row">
-          <a className="brand" href="/login">
+    <main ref={rootRef} className="auth-page reset-page">
+      <section className="reset-panel" data-motion="auth-panel">
+        <div className="auth-brand-row" style={{ marginBottom: 24 }}>
+          <Link className="brand" href="/login">
             <SchoovantaMark className="brand-mark" />
             <span>Schoovanta</span>
-          </a>
+          </Link>
           <ThemeToggle />
         </div>
         <div className="auth-panel-heading reset-heading">
-          <p className="eyebrow">School workspace invitation</p>
           <h1>{accepted ? 'Invitation accepted' : 'Join your school on Schoovanta'}</h1>
           <p>
             {accepted
@@ -82,7 +86,8 @@ export default function AcceptInvitationForm({ token }: { token: string }) {
               Your invitation has been accepted successfully.
             </p>
             <button className="sign-in-button" type="button" onClick={() => router.push('/login')}>
-              Continue to sign in <span aria-hidden="true">↗</span>
+              <span>Continue to sign in</span>
+              <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
         ) : !token || token.length < 40 ? (
@@ -91,8 +96,13 @@ export default function AcceptInvitationForm({ token }: { token: string }) {
               This invitation link is missing or invalid. Please ask your school administrator for a
               new invitation.
             </p>
-            <Link className="back-to-signin" href="/login">
-              ← Back to sign in
+            <Link
+              className="back-to-signin"
+              href="/login"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Back to sign in</span>
             </Link>
           </div>
         ) : (
@@ -138,15 +148,22 @@ export default function AcceptInvitationForm({ token }: { token: string }) {
               </p>
             ) : null}
             <button className="sign-in-button" type="submit" disabled={submitting}>
-              {submitting ? 'Accepting invitation…' : 'Accept invitation'}
-              <span aria-hidden="true">↗</span>
+              <span>{submitting ? 'Accepting invitation…' : 'Accept invitation'}</span>
+              <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           </form>
         )}
         {!accepted ? (
-          <Link className="back-to-signin" href="/login">
-            ← Back to sign in
-          </Link>
+          <div style={{ marginTop: 18 }}>
+            <Link
+              className="back-to-signin"
+              href="/login"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Back to sign in</span>
+            </Link>
+          </div>
         ) : null}
       </section>
     </main>

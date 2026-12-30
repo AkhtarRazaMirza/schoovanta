@@ -1,14 +1,17 @@
 'use client';
 
 import { apiFetch } from '../lib/api-client';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { SchoovantaMark } from '../components/schoovanta-mark';
 import { ThemeToggle } from '../components/theme-toggle';
+import { useAuthMotion } from '../lib/motion';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 export default function ResetPasswordForm({ token }: { token: string }) {
+  const rootRef = useRef<HTMLElement>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -16,6 +19,8 @@ export default function ResetPasswordForm({ token }: { token: string }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const isConfirming = token.length > 0;
+
+  useAuthMotion(rootRef);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,17 +63,16 @@ export default function ResetPasswordForm({ token }: { token: string }) {
   }
 
   return (
-    <main className="auth-page reset-page">
-      <section className="reset-panel">
-        <div className="auth-brand-row">
-          <a className="brand" href="/login">
+    <main ref={rootRef} className="auth-page reset-page">
+      <section className="reset-panel" data-motion="auth-panel">
+        <div className="auth-brand-row" style={{ marginBottom: 24 }}>
+          <Link className="brand" href="/login">
             <SchoovantaMark className="brand-mark" />
             <span>Schoovanta</span>
-          </a>
+          </Link>
           <ThemeToggle />
         </div>
         <div className="auth-panel-heading reset-heading">
-          <p className="eyebrow">Account recovery</p>
           <h1>{isConfirming ? 'Choose a new password' : 'Reset your password'}</h1>
           <p>
             {isConfirming
@@ -130,13 +134,22 @@ export default function ResetPasswordForm({ token }: { token: string }) {
             </p>
           ) : null}
           <button className="sign-in-button" type="submit" disabled={submitting}>
-            {submitting ? 'Please wait…' : isConfirming ? 'Update password' : 'Send reset link'}
-            <span aria-hidden="true">↗</span>
+            <span>
+              {submitting ? 'Please wait…' : isConfirming ? 'Update password' : 'Send reset link'}
+            </span>
+            <ArrowUpRight size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         </form>
-        <Link className="back-to-signin" href="/login">
-          ← Back to sign in
-        </Link>
+        <div style={{ marginTop: 18 }}>
+          <Link
+            className="back-to-signin"
+            href="/login"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+            <span>Back to sign in</span>
+          </Link>
+        </div>
       </section>
     </main>
   );
